@@ -13,17 +13,17 @@ async function start(){
   const SESSION_SECRET=randomBytes(32).toString('hex');
   const host='0.0.0.0';
   let port=Number(process.env.PORT||4173);
-  let origin;
+  let localOrigin='http://localhost';
   const server=createServer(async (req,res)=>{
    try{
-   const headers=new Headers(req.headers);
-  
-   const result=await worker.fetch(new Request(origin+req.url,{method:req.method,headers,...(req.method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})}),{DB,INSTAGRAM_ACCESS_TOKEN:process.env.INSTAGRAM_ACCESS_TOKEN,ADMIN_PASSWORD:process.env.HAIR_RAFA_ADMIN_PASSWORD||'',SESSION_SECRET,LOCAL_PRIVATE:true});
-   res.writeHead(result.status,Object.fromEntries(result.headers));
-   if(result.body)Readable.fromWeb(result.body).pipe(res);else res.end();
+    const headers=new Headers(req.headers);
+    const requestUrl=new URL(req.url||'/', 'http://'+(headers.get('host')||'localhost'));
+    const result=await worker.fetch(new Request(requestUrl,{method:req.method,headers,...(req.method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})}),{DB,INSTAGRAM_ACCESS_TOKEN:process.env.INSTAGRAM_ACCESS_TOKEN,ADMIN_PASSWORD:process.env.HAIR_RAFA_ADMIN_PASSWORD||'',SESSION_SECRET,LOCAL_PRIVATE:true});
+    res.writeHead(result.status,Object.fromEntries(result.headers));
+    if(result.body)Readable.fromWeb(result.body).pipe(res);else res.end();
    }catch(error){
     console.error('Falha ao processar '+req.method+' '+req.url+':',error);
-    res.writeHead(500).end('Erro na execu��o local.');
+    res.writeHead(500).end('Erro na execução local.');
    }
   });
   const lastPort=Math.min(port+20,65535);
@@ -32,16 +32,19 @@ async function start(){
     server.listen(++port,host);
     return;
    }
-   console.error('N�o foi poss�vel iniciar o site: '+error.message);
+   console.error('Não foi possível iniciar o site: '+error.message);
    process.exitCode=1;
   });
   server.on('listening',()=>{
-   origin='http://'+host+':'+server.address().port;
-   console.log('Site: '+origin);
-   console.log('Painel: '+origin+'/admin');
+   const address=server.address();
+   if(address&&typeof address==='object'&&Number.isInteger(address.port)){
+    localOrigin='http://127.0.0.1:'+address.port;
+   }
+   console.log('Site listener:',JSON.stringify(address));
+   console.log('Painel: disponível em /admin');
    if(process.platform==='win32'&&process.env.HAIR_RAFA_OPEN_BROWSER==='1'){
-    const browser=spawn('rundll32.exe',['url.dll,FileProtocolHandler',origin],{detached:true,stdio:'ignore',windowsHide:true});
-    browser.on('error',()=>console.log('Abra o endere�o do site no navegador.'));
+    const browser=spawn('rundll32.exe',['url.dll,FileProtocolHandler',localOrigin],{detached:true,stdio:'ignore',windowsHide:true});
+    browser.on('error',()=>console.log('Abra o endereço do site no navegador.'));
     browser.unref();
    }
   });
@@ -49,6 +52,6 @@ async function start(){
 }
 
 start().catch(error=>{
- console.error('N�o foi poss�vel iniciar o site:',error);
+ console.error('Não foi possível iniciar o site:',error);
  process.exitCode=1;
 });
