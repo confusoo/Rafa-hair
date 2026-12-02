@@ -20,7 +20,16 @@ const monthOf=day=>day.slice(0,7);
 const longDay=day=>new Date(day+'T12:00Z').toLocaleDateString('pt-BR',{timeZone:'UTC',weekday:'long',day:'2-digit',month:'2-digit'});
 const waLink=(number,text)=>'https://wa.me/'+number.replace(/\D/g,'')+'?text='+encodeURIComponent(text);
 const hint=msg=>{id('pick-hint').textContent=msg};
-function clearSlots(){slotToken++;reserve.elements.time.value='';id('slot-box').hidden=true;id('slots').replaceChildren()}
+function clearSlots(){slotToken++;reserve.elements.time.value='';id('slot-box').hidden=true;id('slots').replaceChildren();updateSummary()}
+const motion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth';
+// Live recap of the choice so far, shown beside (desktop) or above (phone) the form.
+function updateSummary(){
+ const {service,day,time}=reserve.elements, option=service.selectedOptions[0], summary=id('summary');
+ if(!summary)return;
+ const label=option?.value?option.text.split(' · ')[0]:'';
+ id('summary-text').textContent=!label?'Escolha um serviço para começar':label+' · '+(day.value?longDay(day.value)+' · '+(time.value||'escolha o horário'):'escolha o dia');
+ summary.classList.toggle('ready',Boolean(label&&day.value&&time.value));
+}
 function drawPublicMonth(){
  const month=booking.month;if(!month)return;
  const label=monthLabel(month);id('pub-month').textContent=label[0].toUpperCase()+label.slice(1);
@@ -28,7 +37,7 @@ function drawPublicMonth(){
  grid.replaceChildren(...['D','S','T','Q','Q','S','S'].map(x=>{const e=element('span',x);e.setAttribute('aria-hidden','true');return e}));
  for(let i=0;i<start.getUTCDay();i++)grid.append(element('span'));
  for(const d=new Date(start);d.toISOString().startsWith(month);d.setUTCDate(d.getUTCDate()+1)){
-  const day=d.toISOString().slice(0,10), free=booking.avail[day], b=button(String(d.getUTCDate()),()=>selectDay(day));
+  const day=d.toISOString().slice(0,10), free=booking.avail[day], b=button(String(d.getUTCDate()),()=>selectDay(day,true));
   b.disabled=!free;
   b.setAttribute('aria-label',d.toLocaleDateString('pt-BR',{timeZone:'UTC',dateStyle:'full'})+(free?', '+free+(free>1?' horários livres':' horário livre'):', indisponível'));
   b.setAttribute('aria-pressed',String(day===reserve.elements.day.value));
@@ -42,7 +51,7 @@ function drawPublicMonth(){
 async function loadMonth(month,findFirst=false){
  const service=reserve.elements.service.value, token=++monthToken;
  booking.month=month;booking.avail={};reserve.elements.day.value='';clearSlots();drawPublicMonth();
- id('pick').disabled=!service;
+ id('pick').disabled=id('pick').hidden=!service;
  if(!service){hint('Escolha um serviço para ver os dias disponíveis.');return}
  hint('Carregando dias disponíveis…');
  try{
@@ -60,8 +69,8 @@ async function loadMonth(month,findFirst=false){
   if(findFirst)await selectDay(days[0]);
  }catch(e){if(token===monthToken)hint(e.message)}
 }
-async function selectDay(day){
- clearSlots();reserve.elements.day.value=day;drawPublicMonth();
+async function selectDay(day,byUser=false){
+ clearSlots();reserve.elements.day.value=day;drawPublicMonth();updateSummary();
  const service=reserve.elements.service.value, token=slotToken, box=id('slots');
  id('slot-box').hidden=false;
  id('slot-title').textContent='Horários · '+new Date(day+'T12:00Z').toLocaleDateString('pt-BR',{timeZone:'UTC',weekday:'long',day:'numeric',month:'long'});
@@ -70,7 +79,7 @@ async function selectDay(day){
   const list=await api('?'+new URLSearchParams({day,service}));
   if(token!==slotToken)return;
   if(!list.length){delete booking.avail[day];drawPublicMonth();box.replaceChildren(element('p','Este dia acabou de lotar. Escolha outro dia.','muted'));return}
-  const pick=time=>{reserve.elements.time.value=time;for(const b of box.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.textContent===time))};
+  const pick=time=>{reserve.elements.time.value=time;for(const b of box.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.textContent===time));updateSummary();if(innerWidth<=720)reserve.elements.name.scrollIntoView({block:'center',behavior:motion()})};
   box.replaceChildren(...[['Manhã',t=>t<'12:00'],['Tarde',t=>t>='12:00'&&t<'18:00'],['Noite',t=>t>='18:00']].flatMap(([label,test])=>{
    const times=list.filter(test);if(!times.length)return [];
    const group=element('div',null,'slot-group'), row=element('div',null,'slot-list');
@@ -78,6 +87,8 @@ async function selectDay(day){
    row.append(...times.map(t=>{const b=button(t,()=>pick(t));b.setAttribute('aria-pressed','false');return b}));
    group.append(element('span',label),row);return [group];
   }));
+  // On phones, bring the times into view after tapping a day.
+  if(byUser&&innerWidth<=720)id('slot-box').scrollIntoView({block:'nearest',behavior:motion()});
  }catch(e){if(token===slotToken)box.replaceChildren(element('p',e.message,'muted'))}
 }
 function choose(service){if(service)reserve.elements.service.value=service;loadMonth(monthOf(booking.today),true);location.hash='agendar'}
@@ -262,7 +273,7 @@ function publicView(s){
  id('services').replaceChildren(...s.services.map(svc=>{
  const c=element('article',null,'card');if(svc.sample){const img=element('img');img.src=svc.sample;img.alt='Ilustração de '+svc.title;img.loading='lazy';c.append(img)}c.append(element('h3',svc.title),element('p',svc.minutes+' min · '+money(svc.price)),button('Agendar',()=>choose(svc.id)));return c}));
  id('trabalhos').hidden=!s.photos.length;
- if(!s.photos.length){q('.hero .btn').href='#cortes';q('.hero .btn').textContent='Explorar cortes';q('a[href="/#trabalhos"]').hidden=true}
+ if(!s.photos.length){const more=q('.hero .btn.alt');more.href='#cortes';more.textContent='Ver cortes';q('a[href="/#trabalhos"]').hidden=true}
  id('gallery').replaceChildren(...(s.photos.length?s.photos.map(photo=>{
  const c=photoCard(photo);c.append(button('Ver trabalho',()=>{
  const detail=photoCard(photo);
@@ -270,6 +281,31 @@ function publicView(s){
  id('detailbody').replaceChildren(detail);id('detail').showModal();
  }));return c}):[element('p','Em breve, trabalhos selecionados pela Rafa.')]));
  if(s.photos.length){id('hero').src=s.photos[0].image;id('hero').alt=s.photos[0].alt}
+ updateSummary();revealIn('#services .card,#gallery .card');
+}
+// Sections ease in as they reach the screen; skipped entirely when the visitor prefers less motion.
+// Position-based so nothing stays hidden after fast scrolls or jumps to #agendar: anything that has
+// reached the lower part of the screen, or is already above it, is shown.
+const revealer=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+let revealPending=false;
+function revealVisible(){
+ revealPending=false;
+ for(const el of document.querySelectorAll('.reveal:not(.in)'))if(el.getBoundingClientRect().top<innerHeight*.92)el.classList.add('in');
+}
+const queueReveal=()=>{if(!revealPending){revealPending=true;requestAnimationFrame(revealVisible)}};
+function revealIn(selector){if(!revealer)return;for(const el of document.querySelectorAll(selector))el.classList.add('reveal');queueReveal()}
+function enhancePublicPage(){
+ if(revealer)document.documentElement.classList.add('js');
+ const header=q('header'), quick=id('quickbook');
+ const onScroll=()=>{header.classList.toggle('scrolled',scrollY>12);if(revealer)queueReveal()};
+ addEventListener('scroll',onScroll,{passive:true});addEventListener('resize',queueReveal,{passive:true});onScroll();
+ // Floating "Agendar" bar on phones, hidden while the hero, the booking form or the footer is on screen.
+ if('IntersectionObserver' in window){
+  quick.hidden=false;const visible=new Set();
+  const watch=new IntersectionObserver(entries=>{for(const e of entries)visible[e.isIntersecting?'add':'delete'](e.target);quick.classList.toggle('away',visible.size>0)});
+  for(const el of [q('.hero'),id('agendar'),q('footer')])watch.observe(el);
+ }
+ revealIn('#publico section>.eyebrow,#publico section>h2,#publico .lede,.booking-side,#reserve,.ig-title');
 }
 async function change(p){try{await post(p);await refresh();status('Alteração salva.')}catch(e){status(e.message)}}
 async function shrink(file){
@@ -419,6 +455,7 @@ if(admin){
  bind(id('newservice'),p=>change({...p,price:cents(p.price),minutes:Number(p.minutes),action:'service'}));
  bind(id('photo'),async p=>{let image;try{image=await shrink(p.file)}catch{throw Error('Não foi possível abrir a foto. Tente um arquivo JPG ou PNG.')}await post({title:p.title,alt:p.alt,service:p.service,image,published:!!p.publish,action:'photo'});id('photo').reset();await refresh();status(p.publish?'Foto publicada.':'Rascunho salvo.')});
 }else{
+ enhancePublicPage();
  id('cuts').addEventListener('scroll',syncCutCarousel,{passive:true});
  new ResizeObserver(syncCutCarousel).observe(id('cuts'));
  reserve.elements.service.onchange=()=>loadMonth(monthOf(booking.today),true);
