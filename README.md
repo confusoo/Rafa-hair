@@ -10,7 +10,7 @@ Na aba Agenda, use as setas para mudar de mês e toque em um dia para ver os com
 
 No Hostinger, configure `npm run build` como comando de build e `app.js` como ficheiro de entrada. O servidor Node usa SQLite. Em hospedagens com o Worker e D1, aplique a migração em `drizzle/` e configure `ADMIN_PASSWORD` e `SESSION_SECRET`. `ADMIN_USER` é opcional e tem valor padrão `admin`.
 
-Para ativar o carrossel, configure INSTAGRAM_ACCESS_TOKEN no ambiente do servidor com um token autorizado pelo perfil profissional @hairrafa via Instagram Login e permissão instagram_business_basic. Reinicie o servidor. O feed exibe até 12 fotos e atualiza o cache a cada 10 minutos quando há visitas. Sem acesso, o site mostra um link para o perfil.
+Para o carrossel mostrar sozinho as publicações mais recentes, gere um token do perfil profissional @hairrafa na Meta for Developers (Instagram Login, permissão instagram_business_basic) e cole-o no painel em **Ajustes › Instagram · feed automático**. Também é possível usar a variável INSTAGRAM_ACCESS_TOKEN no servidor; o token colado no painel tem prioridade. O site mostra as 12 publicações mais recentes (fotos, reels pela capa e carrosséis pela primeira imagem), atualiza o cache a cada 10 minutos e renova o token a cada 7 dias, antes de ele expirar. Sem token, o site mostra as publicações escolhidas em **Instagram · escolher publicações**.
 
 No painel, abra Cortes, escolha o corte e edite Duração do corte (minutos). Reservas já confirmadas conservam a duração original.
 

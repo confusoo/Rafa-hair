@@ -55,9 +55,28 @@ await request('/api',{...cut,action:'card',minutes:25});
 const moved=await request('/api',{action:'move',id:result.id,day:date,time:'12:00'});
 assert.equal((await moved.json()).result.minutes,90);
 assert.deepEqual(await read('/instagram'),{photos:[]});
-env.INSTAGRAM_ACCESS_TOKEN='fixture';
-globalThis.fetch=async()=>Response.json({data:[{username:'hairrafa',timestamp:'2026-10-01',media_type:'CAROUSEL_ALBUM',permalink:'https://www.instagram.com/p/test/',children:{data:[{media_type:'IMAGE',media_url:'https://example.test/photo.jpg'}]}}]});
-assert.equal((await read('/instagram')).photos.length,1);
+env.INSTAGRAM_ACCESS_TOKEN='fixture-env-token';
+const igCalls=[];
+globalThis.fetch=async(url,init)=>{
+ url=new URL(url);igCalls.push(url.pathname+' '+(init?.headers?.Authorization||''));
+ if(url.pathname==='/refresh_access_token')return Response.json({access_token:'refreshed-token',expires_in:5184000});
+ return Response.json({data:[
+  {timestamp:'2026-10-01T10:00:00+0000',media_type:'CAROUSEL_ALBUM',media_url:'https://example.test/album.jpg',permalink:'https://www.instagram.com/p/album/',children:{data:[{media_type:'VIDEO',thumbnail_url:'https://example.test/album-cover.jpg'},{media_type:'IMAGE',media_url:'https://example.test/2.jpg'}]}},
+  {timestamp:'2026-10-03T10:00:00+0000',media_type:'VIDEO',media_url:'https://example.test/reel.mp4',thumbnail_url:'https://example.test/reel.jpg',permalink:'https://www.instagram.com/reel/new/'},
+  {timestamp:'2026-10-02T10:00:00+0000',media_type:'IMAGE',media_url:'https://example.test/photo.jpg',permalink:'https://www.instagram.com/p/photo/'}
+ ]});
+};
+const feed=(await read('/instagram')).photos;
+assert.deepEqual(feed.map(x=>[x.kind,x.image]),[['video','https://example.test/reel.jpg'],['image','https://example.test/photo.jpg'],['album','https://example.test/album-cover.jpg']]);
+assert.deepEqual(igCalls,['/refresh_access_token ','/me/media Bearer refreshed-token']);
+const igState=(await read('/api?admin'));
+assert(!('instagram' in igState));
+assert.equal(igState.instagramFeed.source,'env');assert(igState.instagramFeed.expiresAt>Date.now());
+assert.equal((await request('/api',{action:'ig-token',token:'short'})).status,409);
+assert.equal((await request('/api',{action:'ig-token',token:'x'.repeat(60)},false)).status,403);
+assert.equal((await request('/api',{action:'ig-token',token:'x'.repeat(60)})).status,200);
+assert.equal((await read('/api?admin')).instagramFeed.source,'admin');
+assert(!JSON.stringify(await read('/api')).includes('xxxxxxxxxx'));
 console.log('Calendário de disponibilidade, celular e WhatsApp validados.');
 console.log('Reservas concorrentes, duração editável, remarcação e carrossel validados.');
 

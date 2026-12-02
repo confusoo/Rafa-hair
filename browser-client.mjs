@@ -343,6 +343,7 @@ function adminView(s){
  id('card-new').replaceChildren(editor('Adicionar corte',cardForm(null,s.services,s.photos)));
  id('card-list').replaceChildren(...s.cards.map(c=>editor(c.title,cardForm(c,s.services,s.photos))));
  drawMonth(s);
+ const ig=s.instagramFeed;id('ig-status').textContent=!ig?'Feed automático desconectado: o site mostra as publicações escolhidas abaixo.':'Feed automático conectado'+(ig.source==='env'?' pela variável INSTAGRAM_ACCESS_TOKEN':'')+(ig.expiresAt?' · token válido até '+new Date(ig.expiresAt).toLocaleDateString('pt-BR'):'')+'.';
  for(const k of ['zone','open','close','days','whatsapp'])id('settings').elements[k].value=s[k]??'';
  fill(id('photo').elements.service,s.services,'Sem serviço vinculado');
  id('photos').replaceChildren(...s.photos.map(photo=>{
@@ -379,6 +380,7 @@ if(admin){
  bind(id('block'),p=>change({...p,minutes:Number(p.minutes),action:'block'}));
  bind(id('settings'),p=>change({...p,action:'settings'}));
  bind(id('expense'),async p=>{await post({...p,amount:cents(p.amount),action:'expense'});id('expense').reset();await refresh();status('Despesa registrada.')});
+ bind(id('ig-token-form'),async p=>{await change({...p,action:'ig-token'});id('ig-token-form').reset()});
  bind(id('ig-form'),p=>change({...p,action:'ig-posts'}));
  bind(id('newservice'),p=>change({...p,price:cents(p.price),minutes:Number(p.minutes),action:'service'}));
  bind(id('photo'),async p=>{let image;try{image=await shrink(p.file)}catch{throw Error('Não foi possível abrir a foto. Tente um arquivo JPG ou PNG.')}await post({title:p.title,alt:p.alt,service:p.service,image,published:!!p.publish,action:'photo'});id('photo').reset();await refresh();status(p.publish?'Foto publicada.':'Rascunho salvo.')});
@@ -408,7 +410,10 @@ function drawInstagram(posts){
    for(const url of posts){const frame=element('iframe');frame.src=url+'embed/';frame.title='Publicação de @hairrafa';frame.loading='lazy';frame.scrolling='no';frame.allow='encrypted-media';track.append(frame)}
   }
   for(const photo of photos){
-   const link=element('a'),img=element('img');link.href=photo.link;img.src=photo.image;img.alt=photo.alt;img.loading='lazy';link.append(img);track.append(link);
+   const link=element('a',null,'ig-post'),img=element('img');link.href=photo.link;link.target='_blank';link.rel='noopener';img.src=photo.image;img.alt=photo.alt;img.loading='lazy';link.append(img);
+   if(photo.kind!=='image'){const badge=element('span',photo.kind==='video'?'▶':'❐','ig-badge');badge.setAttribute('aria-hidden','true');link.append(badge);link.setAttribute('aria-label',(photo.kind==='video'?'Reel: ':'Carrossel: ')+photo.alt)}
+   if(photo.date){const days=Math.floor((Date.now()-Date.parse(photo.date))/86400000);link.append(element('span',days<1?'Hoje':days<2?'Ontem':days<30?'Há '+days+' dias':new Date(photo.date).toLocaleDateString('pt-BR',{day:'numeric',month:'short'}),'ig-date'))}
+   track.append(link);
   }
   id('ig-controls').hidden=track.children.length<2;
   for(const [key,step] of [['ig-prev',-1],['ig-next',1]])id(key).onclick=()=>track.scrollBy({left:step*(track.firstElementChild.clientWidth+14),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});

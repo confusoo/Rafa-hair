@@ -127,6 +127,12 @@ function mutate(s,p,admin){
   s.expenses.push({id:crypto.randomUUID(),day:p.day,title:p.title,amount:p.amount});return;
  }
  if(p.action==='remove-expense'){s.expenses=s.expenses.filter(x=>x.id!==p.id);return}
+ if(p.action==='ig-token'){
+  const value=String(p.token||'').trim();
+  if(!value){delete s.instagram;feedCache=undefined;return}
+  if(!/^[A-Za-z0-9_.|-]{40,600}$/.test(value))fail('Cole o token de acesso do Instagram completo.');
+  s.instagram={token:value,source:'admin',refreshedAt:Date.now()};feedCache=undefined;refreshTried=0;return;
+ }
  if(p.action==='ig-posts'){
   const urls=String(p.urls||'').trim().split(/\s+/).filter(Boolean);
   if(urls.length>12||urls.some(u=>!/^https:\/\/(?:www\.)?instagram\.com\/(?:hairrafa\/)?(?:p|reel)\/[A-Za-z0-9_-]+\/?(?:\?[^#]*)?$/.test(u)))fail('Cole até 12 links de publicações do Instagram.');
@@ -192,27 +198,63 @@ function mutate(s,p,admin){
  }
  fail('Operação inválida.');
 }
-let feedCache;
-async function instagramFeed(env){
- const token=env.INSTAGRAM_ACCESS_TOKEN;
- if(!token)return json({photos:[]});
- if(feedCache?.token===token&&feedCache.until>Date.now())return json({photos:feedCache.photos});
+let feedCache, refreshTried=0;
+const READ_STATE='SELECT version,data FROM state WHERE id=1';
+// Token pasted in the admin panel wins; otherwise the INSTAGRAM_ACCESS_TOKEN variable (or its refreshed copy).
+function igToken(s,env){
+ const saved=s.instagram, fromEnv=env.INSTAGRAM_ACCESS_TOKEN||'';
+ if(saved?.token&&(saved.source==='admin'||(fromEnv&&saved.from===fromEnv.slice(-16))))return saved;
+ return fromEnv?{token:fromEnv,source:'env',from:fromEnv.slice(-16),refreshedAt:0}:null;
+}
+// Long-lived Instagram tokens expire after 60 days; refreshing weekly keeps the feed alive indefinitely.
+async function refreshIgToken(env,current){
+ if(Date.now()-(current.refreshedAt||0)<7*86400000||Date.now()-refreshTried<6*3600000)return current.token;
+ refreshTried=Date.now();
  try{
+  const url=new URL('https://graph.instagram.com/refresh_access_token');
+  url.searchParams.set('grant_type','ig_refresh_token');url.searchParams.set('access_token',current.token);
+  const response=await fetch(url,{signal:AbortSignal.timeout(8000)});
+  const body=await response.json();
+  if(!response.ok||typeof body.access_token!=='string')throw Error('HTTP '+response.status);
+  const row=await env.DB.prepare(READ_STATE).first();
+  if(row){
+   const s=loadState(row);
+   s.instagram={...current,token:body.access_token,refreshedAt:Date.now(),expiresAt:Date.now()+(Number(body.expires_in)||5184000)*1000};
+   await env.DB.prepare('UPDATE state SET data=?,version=version+1 WHERE id=1 AND version=?').bind(JSON.stringify(s),row.version).run();
+  }
+  return body.access_token;
+ }catch(e){console.error('Instagram token refresh failed:',e.message);return current.token}
+}
+// Latest posts of the connected profile, one tile per post (reels use their cover, albums their first photo).
+async function instagramFeed(env){
+ if(feedCache?.until>Date.now())return json({photos:feedCache.photos});
+ let current;
+ try{current=igToken(loadState(await env.DB.prepare(READ_STATE).first()),env)}catch{current=null}
+ if(!current)return json({photos:[]});
+ try{
+  const token=await refreshIgToken(env,current);
   const url=new URL('https://graph.instagram.com/me/media');
-  url.searchParams.set('fields','media_type,media_url,permalink,caption,timestamp,username,children{media_type,media_url}');
-  url.searchParams.set('limit','50');
+  url.searchParams.set('fields','media_type,media_url,thumbnail_url,permalink,caption,timestamp,username,children{media_type,media_url,thumbnail_url}');
+  url.searchParams.set('limit','24');
   const response=await fetch(url,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(8000)});
-  if(!response.ok)throw Error('Feed indisponível');
-  const {data}=await response.json();
+  if(!response.ok)throw Error('HTTP '+response.status);
+  const {data=[]}=await response.json();
+  const cover=item=>item&&(item.media_type==='VIDEO'?item.thumbnail_url:item.media_url);
   const photos=[];
   for(const post of data.sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp))){
-   if(post.username?.toLowerCase()!=='hairrafa'||!/^https:\/\/www\.instagram\.com\//.test(post.permalink))continue;
-   const items=post.media_type==='CAROUSEL_ALBUM'?post.children?.data||[]:[post];
-   for(const item of items)if(item.media_type==='IMAGE'&&item.media_url?.startsWith('https://'))photos.push({image:item.media_url,link:post.permalink,alt:(post.caption||'Foto da Hair Rafa').slice(0,200)});
+   if(!/^https:\/\/www\.instagram\.com\//.test(post.permalink||''))continue;
+   const image=post.media_type==='CAROUSEL_ALBUM'?cover(post.children?.data?.find(cover))||post.media_url:cover(post);
+   if(!image?.startsWith('https://'))continue;
+   photos.push({image,link:post.permalink,kind:post.media_type==='VIDEO'?'video':post.media_type==='CAROUSEL_ALBUM'?'album':'image',date:post.timestamp,alt:(post.caption||'Publicação da Hair Rafa').slice(0,200)});
+   if(photos.length===12)break;
   }
-  feedCache={token,until:Date.now()+600000,photos:photos.slice(0,12)};
+  feedCache={until:Date.now()+600000,photos};
+  return json({photos});
+ }catch(e){
+  console.error('Instagram feed unavailable:',e.message);
+  feedCache={until:Date.now()+60000,photos:feedCache?.photos||[]};
   return json({photos:feedCache.photos});
- }catch{return json({photos:feedCache?.token===token?feedCache.photos:[]})}
+ }
 }
 
 export default {async fetch(req,env){
@@ -247,7 +289,7 @@ export default {async fetch(req,env){
   const read=()=>env.DB.prepare('SELECT version,data FROM state WHERE id=1').first();
   if(req.method==='GET'){
    const row=await read(), s=loadState(row);
-   if(privateView)return json(s);
+   if(privateView){const {instagram,...rest}=s, ig=igToken(s,env);return json({...rest,instagramFeed:ig?{source:ig.source,expiresAt:ig.expiresAt||null}:null})}
    if(url.searchParams.has('month'))return json(availability(s,url.searchParams.get('month'),url.searchParams.get('service')));
    if(url.searchParams.has('day'))return json(options(s,url.searchParams.get('day'),url.searchParams.get('service')));
    const today=local(s.zone).day;
