@@ -17,8 +17,18 @@ async function start(){
   const server=createServer(async (req,res)=>{
    try{
     const headers=new Headers(req.headers);
-    const requestUrl=new URL(req.url||'/', 'http://'+(headers.get('host')||'localhost'));
-    const result=await worker.fetch(new Request(requestUrl,{method:req.method,headers,...(req.method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})}),{DB,INSTAGRAM_ACCESS_TOKEN:process.env.INSTAGRAM_ACCESS_TOKEN,ADMIN_PASSWORD:process.env.HAIR_RAFA_ADMIN_PASSWORD||'',SESSION_SECRET,LOCAL_PRIVATE:true});
+    const hostHeader=headers.get('host')||'localhost';
+    const requestUrl=new URL('http://'+hostHeader);
+    // Hostinger terminates TLS before forwarding HTTP to Node.
+    if(requestUrl.hostname==='rafahair.com.br'||requestUrl.hostname==='www.rafahair.com.br'){
+     requestUrl.protocol='https:';
+    }
+    const target=new URL(req.url||'/', requestUrl);
+    if(target.origin!==requestUrl.origin){
+     res.writeHead(400).end('URL inválida.');
+     return;
+    }
+    const result=await worker.fetch(new Request(target,{method:req.method,headers,...(req.method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})}),{DB,INSTAGRAM_ACCESS_TOKEN:process.env.INSTAGRAM_ACCESS_TOKEN,ADMIN_PASSWORD:process.env.HAIR_RAFA_ADMIN_PASSWORD||'',SESSION_SECRET,LOCAL_PRIVATE:true});
     res.writeHead(result.status,Object.fromEntries(result.headers));
     if(result.body)Readable.fromWeb(result.body).pipe(res);else res.end();
    }catch(error){
