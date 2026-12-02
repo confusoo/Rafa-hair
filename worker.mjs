@@ -35,6 +35,8 @@ function loadState(raw){
  }
  for(const v of state.services)v.category??=v.title;
  state.expenses??=[];
+ for(const e of state.expenses)e.category??='Outros';
+ state.payments??=[];
  state.customers??=[];
  const now=Date.now();
  for(const a of state.appointments)if(a.status==='Pendente'&&!(a.expiresAt>now))a.status='Expirado';
@@ -144,9 +146,51 @@ function mutate(s,p,admin){
  if(!admin)fail('Acesso restrito.');
  if(p.action==='expense'){
   if(!date(p.day)||!clean(p.title,100)||!validPrice(p.amount)||!p.amount)fail('Confira a data, a descrição e o valor da despesa.');
-  s.expenses.push({id:crypto.randomUUID(),day:p.day,title:p.title,amount:p.amount});return;
+  const category=p.category?String(p.category).trim():'Outros';
+  if(!clean(category,40))fail('Escolha uma categoria.');
+  s.expenses.push({id:crypto.randomUUID(),day:p.day,title:p.title.trim(),amount:p.amount,category,recurring:p.recurring===true,source:'manual'});return;
+ }
+ if(p.action==='expense-edit'){
+  const e=s.expenses.find(x=>x.id===p.id);
+  if(!e)fail('Despesa indisponível.');
+  if('category' in p){if(!clean(p.category,40))fail('Escolha uma categoria.');e.category=p.category.trim()}
+  if('title' in p){if(!clean(p.title,100))fail('Informe a descrição.');e.title=p.title.trim()}
+  if('amount' in p){if(!validPrice(p.amount)||!p.amount)fail('Valor inválido.');e.amount=p.amount}
+  return;
+ }
+ // A monthly expense stops repeating from `month` on; if it never ran, it is removed.
+ if(p.action==='expense-end'){
+  const e=s.expenses.find(x=>x.id===p.id&&x.recurring);
+  if(!e||!/^\d{4}-(0[1-9]|1[0-2])$/.test(p.month||''))fail('Despesa indisponível.');
+  const d=new Date(p.month+'-15T12:00Z');d.setUTCMonth(d.getUTCMonth()-1);const until=d.toISOString().slice(0,7);
+  if(until<e.day.slice(0,7))s.expenses=s.expenses.filter(x=>x!==e);else e.until=until;
+  return;
+ }
+ // Lines imported from a bank statement; `ref` identifies each line so a second import skips it.
+ if(p.action==='expense-import'){
+  if(!Array.isArray(p.items)||!p.items.length||p.items.length>500)fail('Selecione de 1 a 500 lançamentos.');
+  const refs=new Set(s.expenses.map(e=>e.ref).filter(Boolean));let added=0;
+  for(const item of p.items){
+   const title=String(item.title||'').trim().slice(0,100)||'Lançamento do extrato', category=String(item.category||'Outros').trim().slice(0,40)||'Outros', ref=String(item.ref||'').slice(0,120);
+   if(!date(item.day)||!validPrice(item.amount)||!item.amount||!ref)fail('Há lançamentos inválidos no arquivo.');
+   if(refs.has(ref))continue;
+   refs.add(ref);added++;
+   s.expenses.push({id:crypto.randomUUID(),day:item.day,title,amount:item.amount,category,recurring:false,ref,source:'extrato'});
+  }
+  return {added,skipped:p.items.length-added};
  }
  if(p.action==='remove-expense'){s.expenses=s.expenses.filter(x=>x.id!==p.id);return}
+ if(p.action==='payment-link'){
+  const pay=s.payments.find(x=>x.id===p.id);
+  if(!pay)fail('Recebimento indisponível.');
+  if(p.appointment){
+   const a=s.appointments.find(x=>x.id===p.appointment&&x.price!=null);
+   if(!a)fail('Agendamento indisponível.');
+   for(const other of s.payments)if(other.appointment===a.id)delete other.appointment;
+   pay.appointment=a.id;if(a.status==='Confirmado')a.status='Concluído';
+  }else pay.appointment='';
+  return;
+ }
  if(p.action==='ig-token'){
   const value=String(p.token||'').trim();
   if(!value){delete s.instagram;feedCache=undefined;return}
@@ -291,6 +335,83 @@ async function instagramFeed(env){
  }
 }
 
+// Mercado Pago: card-machine (Point), link and Pix receipts, read with the account's production access token.
+const MP_API='https://api.mercadopago.com', MP_SYNC_EVERY=10*60000, MP_FIRST_DAYS=180;
+let mpTried=0;
+async function mpGet(token,path){
+ const r=await fetch(MP_API+path,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(10000)});
+ if(r.status===401||r.status===403){const e=new Error('O Mercado Pago recusou o token. Gere um novo Access Token de produção e cole-o de novo.');e.expose=true;throw e}
+ if(!r.ok)throw Error('Mercado Pago HTTP '+r.status);
+ return r.json();
+}
+const methods={credit_card:'Crédito',debit_card:'Débito',prepaid_card:'Pré-pago',account_money:'Saldo Mercado Pago',ticket:'Boleto',bank_transfer:'Pix',atm:'Lotérica'};
+const toCents=v=>Number.isFinite(Number(v))?Math.round(Number(v)*100):0;
+function mpPayment(r,zone){
+ const amount=toCents(r.transaction_amount), refunded=toCents(r.transaction_amount_refunded);
+ const fees=(r.fee_details||[]).filter(f=>f.fee_payer!=='payer').reduce((v,f)=>v+toCents(f.amount),0);
+ const netValue=r.transaction_details?.net_received_amount, net=Number(netValue)>0?toCents(netValue):Math.max(0,amount-fees);
+ const at=local(zone,new Date(r.date_approved||r.date_created)), release=r.money_release_date?local(zone,new Date(r.money_release_date)).day:at.day;
+ return {id:'mp'+r.id,day:at.day,time:at.time,amount,fee:Math.max(0,amount-net),net,refunded,method:r.payment_method_id==='pix'?'Pix':methods[r.payment_type_id]||String(r.payment_type_id||'Outro'),installments:Number(r.installments)||1,status:String(r.status),releaseDay:release,description:String(r.description||'').slice(0,100)};
+}
+const counted=new Set(['approved','refunded','charged_back','in_mediation']);
+// Links each new receipt to the booking it most likely paid: same day, started before the payment,
+// closest amount, then closest time. A confirmed booking that was paid is marked as done.
+function matchPayments(s){
+ const linked=new Set(s.payments.map(p=>p.appointment).filter(Boolean));
+ for(const pay of [...s.payments].sort((a,b)=>(a.day+a.time).localeCompare(b.day+b.time))){
+  if(pay.appointment!==undefined||pay.status!=='approved')continue;
+  const candidates=s.appointments.filter(a=>a.day===pay.day&&(a.status==='Concluído'||a.status==='Confirmado')&&Number.isInteger(a.price)&&!linked.has(a.id)&&minute(a.time)<=minute(pay.time)+30&&pay.amount>=a.price*.5&&pay.amount<=a.price*2+5000);
+  if(!candidates.length)continue;
+  const end=a=>minute(a.time)+a.minutes;
+  const best=candidates.sort((a,b)=>Math.abs(pay.amount-a.price)-Math.abs(pay.amount-b.price)||Math.abs(minute(pay.time)-end(a))-Math.abs(minute(pay.time)-end(b)))[0];
+  pay.appointment=best.id;linked.add(best.id);
+  if(best.status==='Confirmado')best.status='Concluído';
+ }
+}
+// Reads the receipts since the last sync (minus a margin, to catch refunds) and saves them.
+async function mpSync(env,force){
+ const s0=loadState(await env.store.read()), mp=s0.mercadopago;
+ if(!mp?.token)return {synced:false};
+ if(!force&&(Date.now()-(mp.lastSync||0)<MP_SYNC_EVERY||Date.now()-mpTried<60000))return {synced:false};
+ mpTried=Date.now();
+ const since=new Date(mp.lastSync?mp.lastSync-10*86400000:Date.now()-MP_FIRST_DAYS*86400000).toISOString(), until=new Date().toISOString();
+ let found=[], error='';
+ try{
+  for(let offset=0;offset<5000;offset+=100){
+   const page=await mpGet(mp.token,'/v1/payments/search?sort=date_created&criteria=asc&range=date_created&begin_date='+encodeURIComponent(since)+'&end_date='+encodeURIComponent(until)+'&limit=100&offset='+offset);
+   const results=page.results||[];
+   found.push(...results.filter(r=>counted.has(r.status)).map(r=>mpPayment(r,s0.zone)));
+   if(results.length<100||offset+100>=(page.paging?.total??0))break;
+  }
+ }catch(e){error=e.expose?e.message:'Não foi possível falar com o Mercado Pago agora. Tentaremos de novo em alguns minutos.';console.error('Mercado Pago sync failed:',e.message)}
+ const result=await env.store.update(raw=>{
+  const s=loadState(raw);
+  if(!s.mercadopago||s.mercadopago.token!==mp.token)return {state:s,result:{synced:false}};
+  let added=0;
+  for(const pay of found){
+   const existing=s.payments.find(x=>x.id===pay.id);
+   if(existing)Object.assign(existing,pay);else{s.payments.push(pay);added++}
+  }
+  matchPayments(s);
+  s.mercadopago={...s.mercadopago,syncError:error,...(error?{}:{lastSync:Date.now()})};
+  return {state:s,result:{synced:!error,added,error}};
+ });
+ if(error&&force)fail(error);
+ return result;
+}
+async function mpConnect(env,value){
+ const tokenValue=String(value||'').trim();
+ if(!tokenValue){
+  await env.store.update(raw=>{const s=loadState(raw);delete s.mercadopago;return {state:s}});
+  return {connected:false};
+ }
+ if(!/^APP_USR-[A-Za-z0-9-]{20,250}$/.test(tokenValue))fail('Cole o Access Token de produção completo (começa com APP_USR-).');
+ const user=await mpGet(tokenValue,'/users/me');
+ await env.store.update(raw=>{const s=loadState(raw);s.mercadopago={token:tokenValue,user:String(user.nickname||user.email||user.id||'').slice(0,80),connectedAt:Date.now(),lastSync:0,syncError:''};return {state:s}});
+ mpTried=0;
+ return {connected:true,...await mpSync(env,true)};
+}
+
 // Booking limits per connection, kept in memory for one hour.
 const MAX_ATTEMPTS_PER_HOUR=10, MAX_BOOKINGS_PER_HOUR=3, attempts=new Map();
 function attemptsFor(ip){
@@ -352,7 +473,7 @@ export default {async fetch(req,env){
  try{
   if(req.method==='GET'){
    const s=loadState(await env.store.read());
-   if(privateView){const {instagram,...rest}=s, ig=igToken(s,env);return json({...rest,instagramFeed:ig?{source:ig.source,expiresAt:ig.expiresAt||null}:null})}
+   if(privateView){const {instagram,mercadopago,...rest}=s, ig=igToken(s,env);return json({...rest,instagramFeed:ig?{source:ig.source,expiresAt:ig.expiresAt||null}:null,mercadopago:mercadopago?{user:mercadopago.user,connectedAt:mercadopago.connectedAt,lastSync:mercadopago.lastSync||0,syncError:mercadopago.syncError||''}:null})}
    if(url.searchParams.has('month'))return json(availability(s,url.searchParams.get('month'),url.searchParams.get('service')));
    if(url.searchParams.has('day'))return json(options(s,url.searchParams.get('day'),url.searchParams.get('service')));
    const today=local(s.zone).day;
@@ -362,6 +483,8 @@ export default {async fetch(req,env){
   const raw=await req.text();if(raw.length>280000)return json({error:'Arquivo muito grande.'},413);
   const p=JSON.parse(raw);
   if(p.action!=='book'&&!admin)return json({error:'Acesso restrito.'},403);
+  if(p.action==='mp-token')return json({ok:true,result:await mpConnect(env,p.token)});
+  if(p.action==='mp-sync')return json({ok:true,result:await mpSync(env,p.force===true)});
   let limit;
   if(p.action==='book'){
    // Hidden field that people never see: only bots fill it in.

@@ -11,7 +11,9 @@ export const tables={
  cards:{title:TEXT,category:TEXT,description:TEXT,service:TEXT,image:TEXT,alt:TEXT,published:BOOL,minutes:INT,price:INT},
  photos:{title:TEXT,alt:TEXT,service:TEXT,image:TEXT,published:BOOL},
  appointments:{day:DAY,time:CLOCK,minutes:INT,zone:TEXT,service:TEXT,title:TEXT,price:INT,category:TEXT,name:TEXT,contact:TEXT,phone:TEXT,whatsappOptIn:BOOL,notifications:JSONV,status:TEXT,code:TEXT,expiresAt:INT,createdAt:INT},
- expenses:{day:DAY,title:TEXT,amount:INT},
+ expenses:{day:DAY,title:TEXT,amount:INT,category:TEXT,recurring:BOOL,until:TEXT,ref:TEXT,source:TEXT},
+ // Card and Pix receipts read from Mercado Pago; `appointment` links a receipt to the booking it paid.
+ payments:{day:DAY,time:CLOCK,amount:INT,fee:INT,net:INT,refunded:INT,method:TEXT,installments:INT,status:TEXT,releaseDay:DAY,description:TEXT,appointment:TEXT},
  customers:{name:TEXT,blocked:BOOL,createdAt:INT}
 };
 // Values computed on load that must not be stored.

@@ -169,5 +169,80 @@ assert.equal((await request('/api',{...human,'cf-turnstile-response':'good-token
 delete env.TURNSTILE_SECRET;
 assert.equal((await read('/api')).turnstileSiteKey,'');
 console.log('Confirmação pelo WhatsApp, expiração, bloqueio de números e proteções contra robôs validados.');
+// Mercado Pago: token check, receipts sync, automatic link to the appointment, refunds and throttling.
+{
+ const {normalizeState}=await import('./dist/server/index.js');
+ const zone=(await read('/api?admin')).zone;
+ const today=new Intl.DateTimeFormat('en-CA',{timeZone:zone}).format(new Date());
+ await store.update(raw=>{const s=normalizeState(raw);s.appointments.push({id:'mp-appt',day:today,time:'00:00',minutes:30,zone,service:'corte',title:'Corte',price:3500,category:'Corte',name:'Ana',phone:'+5511999990000',contact:'+5511999990000',whatsappOptIn:false,notifications:[],status:'Confirmado',createdAt:Date.now()});return {state:s}});
+ const now=new Date().toISOString(), later=new Date(Date.now()+86400000).toISOString();
+ let calls=[], fail401=false;
+ globalThis.fetch=async(url,init)=>{
+  url=String(url);calls.push(url);
+  assert.equal(init.headers.Authorization,'Bearer APP_USR-1234567890123456-abcdefabcdef');
+  if(fail401)return new Response('{}',{status:401});
+  if(url.endsWith('/users/me'))return Response.json({id:1,nickname:'HAIRRAFA'});
+  assert.match(url,/\/v1\/payments\/search\?.*range=date_created/);
+  return Response.json({paging:{total:4,limit:100,offset:0},results:[
+   {id:11,status:'approved',transaction_amount:35,transaction_details:{net_received_amount:34.13},fee_details:[{type:'mercadopago_fee',amount:.87,fee_payer:'collector'}],payment_type_id:'debit_card',payment_method_id:'debmaster',installments:1,date_created:now,date_approved:now,money_release_date:later},
+   {id:12,status:'approved',transaction_amount:50,transaction_details:{net_received_amount:50},fee_details:[],payment_type_id:'bank_transfer',payment_method_id:'pix',date_created:now,money_release_date:now},
+   {id:13,status:'refunded',transaction_amount:20,transaction_amount_refunded:20,transaction_details:{net_received_amount:19},payment_type_id:'credit_card',installments:2,date_created:now},
+   {id:14,status:'rejected',transaction_amount:99,date_created:now}
+  ]});
+ };
+ assert.equal((await request('/api',{action:'mp-token',token:'abc'})).status,409);
+ assert.equal((await request('/api',{action:'mp-token',token:'APP_USR-1234567890123456-abcdefabcdef'},false)).status,403);
+ const connected=await (await request('/api',{action:'mp-token',token:'APP_USR-1234567890123456-abcdefabcdef'})).json();
+ assert.equal(connected.result.connected,true);assert.equal(connected.result.added,3);
+ let priv=await read('/api?admin');
+ assert.equal(priv.mercadopago.user,'HAIRRAFA');assert(!('token' in priv.mercadopago));
+ assert(!JSON.stringify(priv).includes('APP_USR'));
+ const pub=await read('/api');assert(!('payments' in pub)&&!('mercadopago' in pub));
+ const debit=priv.payments.find(x=>x.id==='mp11');
+ assert.deepEqual([debit.amount,debit.fee,debit.net,debit.method,debit.day,debit.appointment],[3500,87,3413,'Débito',today,'mp-appt']);
+ assert(debit.releaseDay>=today);
+ assert.equal(priv.payments.find(x=>x.id==='mp12').method,'Pix');
+ assert.equal(priv.payments.find(x=>x.id==='mp12').appointment,undefined);
+ assert.equal(priv.payments.find(x=>x.id==='mp13').refunded,2000);
+ assert.equal(priv.appointments.find(a=>a.id==='mp-appt').status,'Concluído');
+ // Automatic syncs are throttled; a manual one always runs.
+ calls=[];
+ assert.equal((await (await request('/api',{action:'mp-sync'})).json()).result.synced,false);
+ assert.equal(calls.length,0);
+ // Unlinking by hand is kept on the next sync.
+ assert.equal((await request('/api',{action:'payment-link',id:'mp11',appointment:''})).status,200);
+ assert.equal((await (await request('/api',{action:'mp-sync',force:true})).json()).result.added,0);
+ assert.equal((await read('/api?admin')).payments.find(x=>x.id==='mp11').appointment,'');
+ assert.equal((await request('/api',{action:'payment-link',id:'mp11',appointment:'mp-appt'})).status,200);
+ assert.equal((await read('/api?admin')).payments.find(x=>x.id==='mp11').appointment,'mp-appt');
+ fail401=true;
+ const refused=await request('/api',{action:'mp-sync',force:true});
+ assert.equal(refused.status,409);assert.match((await refused.json()).error,/recusou o token/);
+ assert.match((await read('/api?admin')).mercadopago.syncError,/recusou/);
+ fail401=false;
+ assert.equal((await request('/api',{action:'mp-token',token:''})).status,200);
+ priv=await read('/api?admin');
+ assert.equal(priv.mercadopago,null);assert.equal(priv.payments.length,3);
+}
+// Expenses: categories, monthly bills, editing and statement import without duplicates.
+{
+ assert.equal((await request('/api',{action:'expense',day:'2026-01-05',title:'Aluguel do salão',amount:150000,category:'Aluguel',recurring:true})).status,200);
+ let rent=(await read('/api?admin')).expenses.find(e=>e.title==='Aluguel do salão');
+ assert.deepEqual([rent.category,rent.recurring],['Aluguel',true]);
+ assert.equal((await request('/api',{action:'expense-end',id:rent.id,month:'2026-04'})).status,200);
+ rent=(await read('/api?admin')).expenses.find(e=>e.id===rent.id);
+ assert.equal(rent.until,'2026-03');
+ assert.equal((await request('/api',{action:'expense-edit',id:rent.id,category:'Outros'})).status,200);
+ assert.equal((await read('/api?admin')).expenses.find(e=>e.id===rent.id).category,'Outros');
+ assert.equal((await request('/api',{action:'expense-end',id:rent.id,month:'2026-01'})).status,200);
+ assert(!(await read('/api?admin')).expenses.some(e=>e.id===rent.id));
+ assert(((await read('/api?admin')).expenses.every(e=>e.category)));
+ const items=[{day:'2026-02-10',title:'ENEL',amount:23050,category:'Contas (luz, água, internet)',ref:'ofx:1'},{day:'2026-02-11',title:'Distribuidora',amount:48000,category:'Produtos',ref:'ofx:2'}];
+ assert.deepEqual((await (await request('/api',{action:'expense-import',items})).json()).result,{added:2,skipped:0});
+ assert.deepEqual((await (await request('/api',{action:'expense-import',items})).json()).result,{added:0,skipped:2});
+ assert.equal((await request('/api',{action:'expense-import',items:[{day:'2026-02-30',title:'x',amount:1,ref:'r'}]})).status,409);
+ assert.equal((await read('/api?admin')).expenses.filter(e=>e.source==='extrato').length,2);
+}
+console.log('Mercado Pago, contas fixas, categorias e importação de extrato validados.');
 await store.close();
 console.log('Banco testado: '+store.dialect+'.');
