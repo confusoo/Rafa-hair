@@ -10,8 +10,9 @@ const defaults=[
 const suggestedMinutes={'long-bob':55,pixie:45,camadas:65,franja:20,bob:50,cacheado:80};
 const amounts={'long-bob':3500,pixie:3000,camadas:4000,franja:1500,bob:3200,cacheado:4500,avaliacao:1000,corte:3500,cor:6500};
 const validPrice=v=>Number.isSafeInteger(v)&&v>=0&&v<=99999999;
-function loadState(row){
- const state={...structuredClone(seed),...(row?JSON.parse(row.data):{})};
+// Fills defaults and repairs older data. `raw` comes from the store ({} on a new database).
+function loadState(raw){
+ const state={...structuredClone(seed),...structuredClone(raw||{})};
  // Repair known values saved by versions with broken source encoding.
  const repairedLabels=new Map([
   ['M\ufffddios','Médios'],
@@ -34,6 +35,7 @@ function loadState(row){
  }
  for(const v of state.services)v.category??=v.title;
  state.expenses??=[];
+ state.customers??=[];
  state.instagramPosts??=['https://www.instagram.com/reel/DgdeH86B0SY/','https://www.instagram.com/reel/DgYRDdtBcnb/','https://www.instagram.com/reel/DgVuTMFBeYT/'];
  return state;
 }
@@ -90,7 +92,8 @@ function availability(s,month,id){
  }
  return result;
 }
-const fail=message=>{throw new Error(message)};
+// Errors raised with fail() are shown to the user; anything else is logged and answered with a generic 503.
+const fail=message=>{const error=new Error(message);error.expose=true;throw error};
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(24)),b=>b.toString(16).padStart(2,'0')).join('');
 const encoder=new TextEncoder();
 async function signature(secret,value){
@@ -118,7 +121,10 @@ function mutate(s,p,admin){
   if(!clean(p.name,100))fail('Informe seu nome.');
   const tel=phone(p.phone);
   if(!tel)fail('Informe um celular válido com DDD, por exemplo (11) 98765-4321.');
-  const a={id:crypto.randomUUID(),day:p.day,time:p.time,zone:s.zone,price:svc.price,category:svc.category,minutes:svc.minutes,service:svc.id,title:svc.title,name:p.name.trim(),contact:tel,phone:tel,whatsappOptIn:p.whatsapp===true,notifications:[],status:'Confirmado'};
+  const customer=s.customers.find(c=>c.id===tel);
+  if(customer?.blocked)fail('Não foi possível concluir o agendamento. Fale com o salão pelo WhatsApp.');
+  if(customer)customer.name=p.name.trim();else s.customers.push({id:tel,name:p.name.trim(),blocked:false,createdAt:Date.now()});
+  const a={id:crypto.randomUUID(),day:p.day,time:p.time,zone:s.zone,price:svc.price,category:svc.category,minutes:svc.minutes,service:svc.id,title:svc.title,name:p.name.trim(),contact:tel,phone:tel,whatsappOptIn:p.whatsapp===true,notifications:[],status:'Confirmado',createdAt:Date.now()};
   s.appointments.push(a);return {id:a.id,day:a.day,time:a.time,zone:a.zone,minutes:a.minutes,title:a.title};
  }
  if(!admin)fail('Acesso restrito.');
@@ -175,7 +181,7 @@ function mutate(s,p,admin){
   const existing=s.cards.find(x=>x.id===p.id);
   if(p.id&&!existing)fail('Card indisponível.');
   const image=p.removeImage?'':(p.image??existing?.image??'');
-  if(image&&(!/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(image)||image.length>150000))fail('A foto excede o tamanho permitido.');
+  if(image&&!/^\/img\/[a-f0-9-]{36}$/.test(image)&&(!/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(image)||image.length>150000))fail('A foto excede o tamanho permitido.');
   const minutes=p.minutes??existing?.minutes??60;
   if(!Number.isInteger(minutes)||minutes<5||minutes>480)fail('Escolha uma duração de 5 a 480 minutos.');
   const price=p.price??existing?.price??0;
@@ -199,7 +205,6 @@ function mutate(s,p,admin){
  fail('Operação inválida.');
 }
 let feedCache, refreshTried=0;
-const READ_STATE='SELECT version,data FROM state WHERE id=1';
 // Token pasted in the admin panel wins; otherwise the INSTAGRAM_ACCESS_TOKEN variable (or its refreshed copy).
 function igToken(s,env){
  const saved=s.instagram, fromEnv=env.INSTAGRAM_ACCESS_TOKEN||'';
@@ -216,12 +221,11 @@ async function refreshIgToken(env,current){
   const response=await fetch(url,{signal:AbortSignal.timeout(8000)});
   const body=await response.json();
   if(!response.ok||typeof body.access_token!=='string')throw Error('HTTP '+response.status);
-  const row=await env.DB.prepare(READ_STATE).first();
-  if(row){
-   const s=loadState(row);
+  await env.store.update(raw=>{
+   const s=loadState(raw);
    s.instagram={...current,token:body.access_token,refreshedAt:Date.now(),expiresAt:Date.now()+(Number(body.expires_in)||5184000)*1000};
-   await env.DB.prepare('UPDATE state SET data=?,version=version+1 WHERE id=1 AND version=?').bind(JSON.stringify(s),row.version).run();
-  }
+   return {state:s};
+  });
   return body.access_token;
  }catch(e){console.error('Instagram token refresh failed:',e.message);return current.token}
 }
@@ -229,7 +233,7 @@ async function refreshIgToken(env,current){
 async function instagramFeed(env){
  if(feedCache?.until>Date.now())return json({photos:feedCache.photos});
  let current;
- try{current=igToken(loadState(await env.DB.prepare(READ_STATE).first()),env)}catch{current=null}
+ try{current=igToken(loadState(await env.store.read()),env)}catch{current=null}
  if(!current)return json({photos:[]});
  try{
   const token=await refreshIgToken(env,current);
@@ -278,6 +282,11 @@ export default {async fetch(req,env){
   if(path==='/admin'&&!admin)return new Response(loginPage,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});
   if(path==='/'||path==='/admin')return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8'}});
   if(path.startsWith('/catalog/')&&Object.hasOwn(catalog,path.slice(9)))return new Response(Uint8Array.from(atob(catalog[path.slice(9)]),c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/jpeg','Cache-Control':'public,max-age=86400'}});
+  if(/^\/img\/[a-f0-9-]{36}$/.test(path)){
+   const image=await env.store.image(path.slice(5)).catch(()=>null);
+   if(!image)return json({error:'Imagem indisponível.'},404);
+   return new Response(image.data,{headers:{'Content-Type':image.mime,'Cache-Control':'public,max-age=31536000,immutable'}});
+  }
   if(path==='/app.js')return new Response(script,{headers:{'Content-Type':'text/javascript; charset=utf-8'}});
   if(path==='/capa.jpg'&&cover)return new Response(Uint8Array.from(atob(cover),x=>x.charCodeAt(0)),{headers:{'Content-Type':cover.startsWith('iVBOR')?'image/png':'image/jpeg','Cache-Control':'public,max-age=3600'}});
  }
@@ -286,9 +295,8 @@ export default {async fetch(req,env){
  const privateView=url.searchParams.has('admin');
  if(privateView&&!admin)return json({error:'Acesso restrito.'},403);
  try{
-  const read=()=>env.DB.prepare('SELECT version,data FROM state WHERE id=1').first();
   if(req.method==='GET'){
-   const row=await read(), s=loadState(row);
+   const s=loadState(await env.store.read());
    if(privateView){const {instagram,...rest}=s, ig=igToken(s,env);return json({...rest,instagramFeed:ig?{source:ig.source,expiresAt:ig.expiresAt||null}:null})}
    if(url.searchParams.has('month'))return json(availability(s,url.searchParams.get('month'),url.searchParams.get('service')));
    if(url.searchParams.has('day'))return json(options(s,url.searchParams.get('day'),url.searchParams.get('service')));
@@ -299,15 +307,14 @@ export default {async fetch(req,env){
   const raw=await req.text();if(raw.length>280000)return json({error:'Arquivo muito grande.'},413);
   const p=JSON.parse(raw);
   if(p.action!=='book'&&!admin)return json({error:'Acesso restrito.'},403);
-  for(let retry=0;retry<5;retry++){
-   const row=await read(),s=loadState(row);
-   let result;try{result=mutate(s,p,admin)}catch(e){return json({error:e.message},409)}
-   const data=JSON.stringify(s);if(data.length>1850000)return json({error:'Limite de armazenamento atingido.'},409);
-   const write=row?env.DB.prepare('UPDATE state SET data=?,version=version+1 WHERE id=1 AND version=?').bind(data,row.version):env.DB.prepare('INSERT OR IGNORE INTO state VALUES(1,1,?)').bind(data);
-   if((await write.run()).meta.changes)return json({ok:true,result});
-  }
-  return json({error:'A agenda mudou. Tente novamente.'},409);
- }catch(e){console.error(e.message);return json({error:'Serviço temporariamente indisponível.'},503)}
+  // The store validates and saves inside one locked transaction, so two bookings can never take the same time.
+  const result=await env.store.update(raw=>{const s=loadState(raw);return {state:s,result:mutate(s,p,admin)}});
+  return json({ok:true,result});
+ }catch(e){
+  if(e.expose)return json({error:e.message},409);
+  console.error(e);return json({error:'Serviço temporariamente indisponível.'},503);
+ }
 }};
+export {loadState as normalizeState};
 
 

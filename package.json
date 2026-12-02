@@ -1,1 +1,1 @@
-{"name":"hair-rafa","private":true,"type":"module","scripts":{"build":"node build.mjs","start":"node app.js"}}
+{"name":"hair-rafa","private":true,"type":"module","scripts":{"build":"node build.mjs","start":"node app.js"},"dependencies":{"mysql2":"^3.26.0"}}
