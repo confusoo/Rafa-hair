@@ -13,3 +13,5 @@ No Hostinger, configure `npm run build` como comando de build e `app.js` como fi
 Para ativar o carrossel, configure INSTAGRAM_ACCESS_TOKEN no ambiente do servidor com um token autorizado pelo perfil profissional @hairrafa via Instagram Login e permissão instagram_business_basic. Reinicie o servidor. O feed exibe até 12 fotos e atualiza o cache a cada 10 minutos quando há visitas. Sem acesso, o site mostra um link para o perfil.
 
 No painel, abra Cortes, escolha o corte e edite Duração do corte (minutos). Reservas já confirmadas conservam a duração original.
+
+Na página pública, o cliente escolhe o serviço e vê um calendário: só os dias com horários livres podem ser tocados, e ao escolher um dia aparecem apenas os horários disponíveis (manhã, tarde e noite). O celular é obrigatório e é guardado no formato internacional (+55…), com o consentimento para mensagens pelo WhatsApp. Em **Ajustes**, preencha **WhatsApp do salão** para que o cliente veja o botão "Enviar confirmação pelo WhatsApp" após reservar. Na **Agenda**, cada reserva confirmada tem o botão "Confirmar pelo WhatsApp", que abre uma mensagem pronta para o cliente.

@@ -55,16 +55,38 @@ function local(zone,now=new Date()){
  const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now).map(x=>[x.type,x.value]));
  return {day:parts.year+'-'+parts.month+'-'+parts.day,time:parts.hour+':'+parts.minute};
 }
+const HORIZON_DAYS=90;
+function lastDay(today){const d=new Date(today+'T00:00Z');d.setUTCDate(d.getUTCDate()+HORIZON_DAYS);return d.toISOString().slice(0,10)}
+// Normalizes a phone number to E.164 (+5511987654321). Numbers without a country code are treated as Brazilian.
+function phone(v){
+ if(typeof v!=='string'||v.length>40)return null;
+ const digits=v.replace(/\D/g,'');
+ if(v.trim().startsWith('+'))return /^[1-9]\d{7,14}$/.test(digits)?'+'+digits:null;
+ const national=digits.replace(/^0+/,'');
+ if(/^[1-9]\d{9,10}$/.test(national))return '+55'+national;
+ if(/^55[1-9]\d{9,10}$/.test(national))return '+'+national;
+ return null;
+}
 function options(s,day,id,ignore){
  const svc=ignore?s.appointments.find(a=>a.id===ignore):offering(s,id);
  if(!svc||!date(day)||!s.days.split(',').includes(String(new Date(day+'T00:00Z').getUTCDay())))return [];
- const now=local(s.zone), last=new Date(now.day+'T00:00Z');last.setUTCDate(last.getUTCDate()+90);
- if(day<now.day||day>last.toISOString().slice(0,10))return [];
+ const now=local(s.zone);
+ if(day<now.day||day>lastDay(now.day))return [];
  const result=[];
  for(let m=minute(s.open);m+svc.minutes<=minute(s.close);m+=15){
   if(day===now.day&&m<=minute(now.time))continue;
   if(s.appointments.some(a=>a.id!==ignore&&a.status!=='Cancelado'&&a.day===day&&m<minute(a.time)+a.minutes&&minute(a.time)<m+svc.minutes))continue;
   result.push(time(m));
+ }
+ return result;
+}
+// Days of a month (YYYY-MM) that still have free slots for a service, mapped to the number of free slots.
+function availability(s,month,id){
+ const result={};
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month||'')||!offering(s,id))return result;
+ for(const d=new Date(month+'-01T00:00Z');d.toISOString().startsWith(month);d.setUTCDate(d.getUTCDate()+1)){
+  const day=d.toISOString().slice(0,10),free=options(s,day,id).length;
+  if(free)result[day]=free;
  }
  return result;
 }
@@ -93,8 +115,10 @@ function mutate(s,p,admin){
   const svc=current||offering(s,p.service);
   if(!svc||!options(s,p.day,svc.id,current?.id).includes(p.time))fail('Esse horário não está disponível. Escolha outro.');
   if(current){Object.assign(current,{day:p.day,time:p.time,minutes:svc.minutes});return current}
-  if(!clean(p.name,100)||!clean(p.contact,160))fail('Informe seu nome e contato.');
-  const a={id:crypto.randomUUID(),day:p.day,time:p.time,zone:s.zone,price:svc.price,category:svc.category,minutes:svc.minutes,service:svc.id,title:svc.title,name:p.name.trim(),contact:p.contact.trim(),status:'Confirmado'};
+  if(!clean(p.name,100))fail('Informe seu nome.');
+  const tel=phone(p.phone);
+  if(!tel)fail('Informe um celular válido com DDD, por exemplo (11) 98765-4321.');
+  const a={id:crypto.randomUUID(),day:p.day,time:p.time,zone:s.zone,price:svc.price,category:svc.category,minutes:svc.minutes,service:svc.id,title:svc.title,name:p.name.trim(),contact:tel,phone:tel,whatsappOptIn:p.whatsapp===true,notifications:[],status:'Confirmado'};
   s.appointments.push(a);return {id:a.id,day:a.day,time:a.time,zone:a.zone,minutes:a.minutes,title:a.title};
  }
  if(!admin)fail('Acesso restrito.');
@@ -122,7 +146,11 @@ function mutate(s,p,admin){
   try{local(p.zone)}catch{fail('Informe um fuso horário válido.')}
   if(!clock(p.open)||!clock(p.close)||p.open>=p.close||!(/^[0-6](,[0-6])*$/).test(p.days))fail('Confira o expediente e os dias de atendimento.');
   if(p.zone!==s.zone&&s.appointments.some(a=>a.status==='Confirmado'))fail('Cancele ou conclua as reservas existentes antes de mudar o fuso.');
-  Object.assign(s,{zone:p.zone,open:p.open,close:p.close,days:p.days});return;
+  const whatsapp=p.whatsapp?phone(p.whatsapp):'';
+  if(whatsapp===null)fail('Informe o WhatsApp do salão com DDD.');
+  Object.assign(s,{zone:p.zone,open:p.open,close:p.close,days:p.days});
+  if('whatsapp' in p)s.whatsapp=whatsapp;
+  return;
  }
  if(p.action==='service'){
   if(!clean(p.title,100)||!Number.isInteger(p.minutes)||p.minutes<15||p.minutes>480)fail('Confira o nome e a duração.');
@@ -220,8 +248,10 @@ export default {async fetch(req,env){
   if(req.method==='GET'){
    const row=await read(), s=loadState(row);
    if(privateView)return json(s);
+   if(url.searchParams.has('month'))return json(availability(s,url.searchParams.get('month'),url.searchParams.get('service')));
    if(url.searchParams.has('day'))return json(options(s,url.searchParams.get('day'),url.searchParams.get('service')));
-   return json({instagramPosts:s.instagramPosts,zone:s.zone,today:local(s.zone).day,services:s.services,cards:s.cards.filter(c=>c.published),photos:s.photos.filter(x=>x.published)});
+   const today=local(s.zone).day;
+   return json({instagramPosts:s.instagramPosts,zone:s.zone,today,lastDay:lastDay(today),whatsapp:s.whatsapp||'',services:s.services,cards:s.cards.filter(c=>c.published),photos:s.photos.filter(x=>x.published)});
   }
   if(req.method!=='POST')return json({error:'Método inválido.'},405);
   const raw=await req.text();if(raw.length>280000)return json({error:'Arquivo muito grande.'},413);

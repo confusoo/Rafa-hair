@@ -13,16 +13,73 @@ function fill(select,array,placeholder){
  select.replaceChildren(...(placeholder?[new Option(placeholder,'')]:[]),...array.map(x=>new Option(x.title,x.id)));
  if([...select.options].some(x=>x.value===old))select.value=old;
 }
-async function times(){
- const {day,service,time}=reserve.elements, key=day.value+'|'+service.value;
- fill(time,[],'Carregando…');
- if(!day.value||!service.value){fill(time,[],'Escolha serviço e data');return}
- try{
- const list=await api('?'+new URLSearchParams({day:day.value,service:service.value}));
- if(key===day.value+'|'+service.value)fill(time,list.map(x=>({id:x,title:x})),list.length?'Escolha um horário':'Sem horários livres');
- }catch(e){if(key===day.value+'|'+service.value)fill(time,[],e.message)}
+// Public booking calendar: only days with free slots can be picked, then only free times are shown.
+const booking={today:'',last:'',month:'',avail:{},whatsapp:''};
+let monthToken=0, slotToken=0;
+const monthOf=day=>day.slice(0,7);
+const waLink=(number,text)=>'https://wa.me/'+number.replace(/\D/g,'')+'?text='+encodeURIComponent(text);
+const hint=msg=>{id('pick-hint').textContent=msg};
+function clearSlots(){slotToken++;reserve.elements.time.value='';id('slot-box').hidden=true;id('slots').replaceChildren()}
+function drawPublicMonth(){
+ const month=booking.month;if(!month)return;
+ const label=monthLabel(month);id('pub-month').textContent=label[0].toUpperCase()+label.slice(1);
+ const grid=id('pub-dates'), start=new Date(month+'-01T12:00Z');
+ grid.replaceChildren(...['D','S','T','Q','Q','S','S'].map(x=>{const e=element('span',x);e.setAttribute('aria-hidden','true');return e}));
+ for(let i=0;i<start.getUTCDay();i++)grid.append(element('span'));
+ for(const d=new Date(start);d.toISOString().startsWith(month);d.setUTCDate(d.getUTCDate()+1)){
+  const day=d.toISOString().slice(0,10), free=booking.avail[day], b=button(String(d.getUTCDate()),()=>selectDay(day));
+  b.disabled=!free;
+  b.setAttribute('aria-label',d.toLocaleDateString('pt-BR',{timeZone:'UTC',dateStyle:'full'})+(free?', '+free+(free>1?' horários livres':' horário livre'):', indisponível'));
+  b.setAttribute('aria-pressed',String(day===reserve.elements.day.value));
+  if(free)b.classList.add('free');
+  if(day===booking.today)b.classList.add('today');
+  grid.append(b);
+ }
+ id('pub-prev').disabled=month<=monthOf(booking.today);
+ id('pub-next').disabled=month>=monthOf(booking.last);
 }
-function choose(service){if(service)reserve.elements.service.value=service;times();location.hash='agendar'}
+async function loadMonth(month,findFirst=false){
+ const service=reserve.elements.service.value, token=++monthToken;
+ booking.month=month;booking.avail={};reserve.elements.day.value='';clearSlots();drawPublicMonth();
+ id('pick').disabled=!service;
+ if(!service){hint('Escolha um serviço para ver os dias disponíveis.');return}
+ hint('Carregando dias disponíveis…');
+ try{
+  let avail=await api('?'+new URLSearchParams({month,service}));
+  // When a service is chosen, jump to the first month that still has free slots.
+  while(findFirst&&!Object.keys(avail).length&&month<monthOf(booking.last)){
+   if(token!==monthToken)return;
+   month=shiftMonth(month,1);avail=await api('?'+new URLSearchParams({month,service}));
+  }
+  if(token!==monthToken)return;
+  booking.month=month;booking.avail=avail;drawPublicMonth();
+  const days=Object.keys(avail).sort();
+  if(!days.length){hint(findFirst?'Não há horários livres nos próximos meses. Fale com o salão.':'Nenhum dia livre neste mês. Veja o próximo.');return}
+  hint('');
+  if(findFirst)await selectDay(days[0]);
+ }catch(e){if(token===monthToken)hint(e.message)}
+}
+async function selectDay(day){
+ clearSlots();reserve.elements.day.value=day;drawPublicMonth();
+ const service=reserve.elements.service.value, token=slotToken, box=id('slots');
+ id('slot-box').hidden=false;
+ id('slot-title').textContent='Horários · '+new Date(day+'T12:00Z').toLocaleDateString('pt-BR',{timeZone:'UTC',weekday:'long',day:'numeric',month:'long'});
+ box.replaceChildren(element('p','Carregando horários…','muted'));
+ try{
+  const list=await api('?'+new URLSearchParams({day,service}));
+  if(token!==slotToken)return;
+  if(!list.length){delete booking.avail[day];drawPublicMonth();box.replaceChildren(element('p','Este dia acabou de lotar. Escolha outro dia.','muted'));return}
+  const pick=time=>{reserve.elements.time.value=time;for(const b of box.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.textContent===time))};
+  box.replaceChildren(...[['Manhã',t=>t<'12:00'],['Tarde',t=>t>='12:00'&&t<'18:00'],['Noite',t=>t>='18:00']].flatMap(([label,test])=>{
+   const times=list.filter(test);if(!times.length)return [];
+   const group=element('div',null,'slot-group'), row=element('div',null,'slot-list');
+   row.setAttribute('role','group');row.setAttribute('aria-label',label);
+   row.append(...times.map(t=>{const b=button(t,()=>pick(t));b.setAttribute('aria-pressed','false');return b}));
+   group.append(element('span',label),row);return [group];
+  }));
+ }catch(e){if(token===slotToken)box.replaceChildren(element('p',e.message,'muted'))}
+}
+function choose(service){if(service)reserve.elements.service.value=service;loadMonth(monthOf(booking.today),true);location.hash='agendar'}
 function ical(a){
  const wall=new Date(a.day+'T'+a.time+':00Z'), end=new Date(wall.getTime()+a.minutes*60000);
  const stamp=d=>d.toISOString().replace(/[-:]/g,'').slice(0,15);
@@ -193,8 +250,9 @@ function publicView(s){
   [...id('cut-filters').children].forEach((b,i)=>b.setAttribute('aria-pressed',String((['',...categories][i])===category)));
  }
  id('cut-filters').replaceChildren(button('Todos',()=>show('')),...categories.map(c=>button(c,()=>show(c))));show('');
- reserve.elements.day.min=s.today;
  fill(reserve.elements.service,[...s.cards.filter(c=>c.service).map(c=>({id:'cut:'+c.id,title:c.title+' · '+c.minutes+' min · '+money(c.price)})),...s.services.map(v=>({...v,title:v.title+' · '+money(v.price)}))],'Escolha um serviço');
+ Object.assign(booking,{today:s.today,last:s.lastDay,whatsapp:s.whatsapp||''});
+ if(reserve.elements.service.value)loadMonth(monthOf(s.today),true);else{booking.month=monthOf(s.today);drawPublicMonth()}
  id('services').replaceChildren(...s.services.map(svc=>{
  const c=element('article',null,'card');if(svc.sample){const img=element('img');img.src=svc.sample;img.alt='Ilustração de '+svc.title;img.loading='lazy';c.append(img)}c.append(element('h3',svc.title),element('p',svc.minutes+' min · '+money(svc.price)),button('Agendar',()=>choose(svc.id)));return c}));
  id('trabalhos').hidden=!s.photos.length;
@@ -285,7 +343,7 @@ function adminView(s){
  id('card-new').replaceChildren(editor('Adicionar corte',cardForm(null,s.services,s.photos)));
  id('card-list').replaceChildren(...s.cards.map(c=>editor(c.title,cardForm(c,s.services,s.photos))));
  drawMonth(s);
- for(const k of ['zone','open','close','days'])id('settings').elements[k].value=s[k];
+ for(const k of ['zone','open','close','days','whatsapp'])id('settings').elements[k].value=s[k]??'';
  fill(id('photo').elements.service,s.services,'Sem serviço vinculado');
  id('photos').replaceChildren(...s.photos.map(photo=>{
  const c=photoCard(photo), row=element('div',null,'row');
@@ -294,7 +352,8 @@ function adminView(s){
  if(!s.photos.length)id('photos').append(element('p','Nenhuma foto enviada ainda.'));
  id('appointments').replaceChildren(...s.appointments.filter(a=>a.day===selectedDay).sort((a,b)=>(a.day+a.time).localeCompare(b.day+b.time)).map(a=>{
  const c=element('article',null,'card');c.append(element('h3',a.title),element('p',fmt(a.day)+' · '+a.time+' · '+a.minutes+' min'),element('p',a.status));
- if(a.name)c.append(element('p',a.name+' · '+a.contact));
+ if(a.name)c.append(element('p',a.name+' · '+a.contact+(a.phone?(a.whatsappOptIn?' · aceita WhatsApp':' · sem WhatsApp'):'')));
+ if(a.phone&&a.status==='Confirmado'){const wa=element('a','Confirmar pelo WhatsApp','btn alt');wa.href=waLink(a.phone,'Olá, '+a.name+'! Confirmando seu horário na Hair Rafa: '+a.title+' em '+fmt(a.day)+', às '+a.time+'. Até lá!');wa.target='_blank';wa.rel='noopener';c.append(wa)}
  const row=element('div',null,'row');
  if(['Confirmado','Bloqueado'].includes(a.status))row.append(button(a.status==='Bloqueado'?'Liberar horário':'Cancelar',()=>{if(confirm('Liberar este horário?'))change({action:'status',id:a.id,status:'Cancelado'})}));
  if(a.status==='Confirmado'){
@@ -326,10 +385,18 @@ if(admin){
 }else{
  id('cuts').addEventListener('scroll',syncCutCarousel,{passive:true});
  new ResizeObserver(syncCutCarousel).observe(id('cuts'));
- reserve.elements.day.onchange=reserve.elements.service.onchange=times;
+ reserve.elements.service.onchange=()=>loadMonth(monthOf(booking.today),true);
+ for(const [key,step] of [['pub-prev',-1],['pub-next',1]])id(key).onclick=()=>loadMonth(shiftMonth(booking.month,step));
  bind(reserve,async p=>{
- const link=id('calendar');if(link.href.startsWith('blob:'))URL.revokeObjectURL(link.href);link.hidden=true;
- try{const {result}=await post({...p,action:'book'});status('Agendamento confirmado para '+fmt(result.day)+', às '+result.time+'.',reserve);link.href=URL.createObjectURL(new Blob([ical(result)],{type:'text/calendar'}));link.download='hair-rafa.ics';link.hidden=false;await times()}catch(e){await times();throw e}
+ const link=id('calendar'), wa=id('wa-confirm');if(link.href.startsWith('blob:'))URL.revokeObjectURL(link.href);link.hidden=wa.hidden=true;
+ if(!p.day||!p.time)throw Error('Escolha um dia e um horário no calendário.');
+ try{
+  const {result}=await post({...p,whatsapp:p.whatsapp==='1',action:'book'});
+  status('Agendamento confirmado para '+fmt(result.day)+', às '+result.time+'.',reserve);
+  link.href=URL.createObjectURL(new Blob([ical(result)],{type:'text/calendar'}));link.download='hair-rafa.ics';link.hidden=false;
+  if(booking.whatsapp){wa.href=waLink(booking.whatsapp,'Olá! Acabei de agendar '+result.title+' para '+fmt(result.day)+', às '+result.time+'. Nome: '+p.name.trim()+'.');wa.hidden=false}
+  await loadMonth(booking.month);
+ }catch(e){await loadMonth(booking.month);if(booking.avail[p.day])await selectDay(p.day);throw e}
  });
 }
 refresh().catch(e=>status(e.message,admin?null:reserve));
