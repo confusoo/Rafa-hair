@@ -1,6 +1,6 @@
 import {readdir,mkdir,readFile,writeFile,copyFile} from 'node:fs/promises';
 const html=await readFile('index.html','utf8');
-const script=await readFile('app.js','utf8');
+const script=await readFile('browser-client.mjs','utf8');
 const cover=await readFile('cover.jpg').then(b=>b.toString('base64')).catch(()=>null);
 const catalog={};
 for(const name of await readdir('catalog'))catalog[name]=await readFile('catalog/'+name,'base64');
