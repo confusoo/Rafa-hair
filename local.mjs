@@ -46,7 +46,7 @@ async function start(){
      res.writeHead(400).end('URL inválida.');
      return;
     }
-    const result=await worker.fetch(new Request(target,{method:req.method,headers,...(req.method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})}),{store,INSTAGRAM_ACCESS_TOKEN:process.env.INSTAGRAM_ACCESS_TOKEN,ADMIN_PASSWORD:process.env.HAIR_RAFA_ADMIN_PASSWORD||'',SESSION_SECRET,LOCAL_PRIVATE:true});
+    const result=await worker.fetch(new Request(target,{method:req.method,headers,...(req.method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})}),{store,INSTAGRAM_ACCESS_TOKEN:process.env.INSTAGRAM_ACCESS_TOKEN,TURNSTILE_SITE_KEY:process.env.TURNSTILE_SITE_KEY,TURNSTILE_SECRET:process.env.TURNSTILE_SECRET,ADMIN_PASSWORD:process.env.HAIR_RAFA_ADMIN_PASSWORD||'',SESSION_SECRET,LOCAL_PRIVATE:true});
     res.writeHead(result.status,Object.fromEntries(result.headers));
     if(result.body)Readable.fromWeb(result.body).pipe(res);else res.end();
    }catch(error){

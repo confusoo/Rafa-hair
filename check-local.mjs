@@ -7,8 +7,8 @@ const store=await createStore(DB_HOST?await mysqlAdapter({host:DB_HOST,port:DB_P
 assert(await store.isEmpty(),'O teste precisa de um banco vazio.');
 const env={store,ADMIN_PASSWORD:'admin',SESSION_SECRET:'test-only'};
 const origin='https://hair.test';
-let cookie='';
-const request=(path,body,session=true)=>worker.fetch(new Request(origin+path,{method:body?'POST':'GET',headers:{origin,...(session&&cookie?{cookie}:{}),...(body instanceof URLSearchParams?{}:body?{'Content-Type':'application/json'}:{})},body:body instanceof URLSearchParams?body:body?JSON.stringify(body):undefined}),env);
+let cookie='', testIp='10.0.0.1';
+const request=(path,body,session=true)=>worker.fetch(new Request(origin+path,{method:body?'POST':'GET',headers:{origin,'x-forwarded-for':testIp,...(session&&cookie?{cookie}:{}),...(body instanceof URLSearchParams?{}:body?{'Content-Type':'application/json'}:{})},body:body instanceof URLSearchParams?body:body?JSON.stringify(body):undefined}),env);
 assert.match(await(await request('/admin')).text(),/name="password"/);
 assert.equal((await request('/api?admin')).status,403);
 assert.equal((await request('/login',new URLSearchParams({user:'admin',password:'wrong'}))).status,401);
@@ -110,5 +110,64 @@ assert.equal((await request('/api',{action:'ig-posts',urls:'https://www.instagra
 assert.deepEqual((await read('/api')).instagramPosts,['https://www.instagram.com/reel/DgdeH86B0SY/']);
 assert.equal((await request('/catalog/pixie.jpg')).status,200);
 console.log('Preços históricos, privacidade financeira, despesas e links do Instagram validados.');
+
+// WhatsApp confirmation: with the salon's WhatsApp set, a new client's booking is held with a code.
+testIp='10.0.0.2';
+const later=new Date(date+'T00:00Z');later.setUTCDate(later.getUTCDate()+7);if(!later.getUTCDay())later.setUTCDate(later.getUTCDate()+1);
+const date2=later.toISOString().slice(0,10);
+const slots=()=>read('/api?'+new URLSearchParams({day:date2,service:'corte'}));
+const appointment=async id=>(await read('/api?admin')).appointments.find(a=>a.id===id);
+const newClient={action:'book',service:'corte',day:date2,time:'09:00',name:'Nova',phone:'21 99876-5432',whatsapp:true};
+const pend=(await (await request('/api',newClient,false)).json()).result;
+assert.equal(pend.status,'Pendente');assert.match(pend.code,/^\d{4}$/);
+assert(pend.expiresAt>Date.now()+29*60000&&pend.expiresAt<=Date.now()+30*60000);
+assert(!(await slots()).includes('09:00'),'Pending booking holds its time.');
+assert.equal((await request('/api',{...newClient,time:'11:00'},false)).status,200);
+const third=await request('/api',{...newClient,time:'13:00'},false);
+assert.equal(third.status,409);assert.match((await third.json()).error,/2 agendamentos em aberto/);
+// Once the hold runs out the time is free again and the request shows as expired.
+await store.update(raw=>{raw.appointments.find(a=>a.id===pend.id).expiresAt=Date.now()-1000;return {state:raw}});
+assert((await slots()).includes('09:00'));
+assert.equal((await appointment(pend.id)).status,'Expirado');
+assert.equal((await request('/api',{action:'confirm',id:pend.id},false)).status,403);
+assert.equal((await request('/api',{action:'confirm',id:pend.id})).status,200);
+assert.equal((await appointment(pend.id)).status,'Confirmado');
+assert(!(await slots()).includes('09:00'));
+assert.equal((await request('/api',{action:'confirm',id:pend.id})).status,409);
+// A client with a completed visit is confirmed straight away.
+testIp='10.0.0.3';
+const returning=(await (await request('/api',{...book,service:'corte',day:date2,time:'15:00'},false)).json()).result;
+assert.equal(returning.status,'Confirmado');assert.equal(returning.code,undefined);
+// Blocking a number refuses its pending requests and new bookings.
+assert.equal((await request('/api',{action:'customer-block',id:'+5521998765432',blocked:true},false)).status,403);
+assert.equal((await request('/api',{action:'customer-block',id:'+5521998765432',blocked:true})).status,200);
+const afterBlock=await read('/api?admin');
+assert.equal(afterBlock.appointments.find(a=>a.phone==='+5521998765432'&&a.time==='11:00').status,'Cancelado');
+assert.equal(afterBlock.customers.find(c=>c.id==='+5521998765432').blocked,true);
+testIp='10.0.0.4';
+assert.equal((await request('/api',{...newClient,time:'16:00'},false)).status,409);
+assert.equal((await request('/api',{action:'customer-block',id:'+5521998765432',blocked:false})).status,200);
+// Hidden trap field filled in: refused and nothing is saved.
+assert.equal((await request('/api',{...newClient,phone:'31 99999-0000',time:'16:00',website:'https://spam.test'},false)).status,409);
+assert(!(await read('/api?admin')).appointments.some(a=>a.phone==='+5531999990000'));
+// At most 3 bookings per connection per hour; a forged first X-Forwarded-For entry does not get around it.
+testIp='10.0.0.9';
+const dayFree=new Date(date2+'T00:00Z');dayFree.setUTCDate(dayFree.getUTCDate()+7);if(!dayFree.getUTCDay())dayFree.setUTCDate(dayFree.getUTCDate()+1);
+const date3=dayFree.toISOString().slice(0,10);
+for(const [i,time] of ['09:00','11:00','13:00'].entries())assert.equal((await request('/api',{...newClient,day:date3,time,phone:'41 9800-000'+i},false)).status,200);
+testIp='1.2.3.4, 10.0.0.9';
+assert.equal((await request('/api',{...newClient,day:date3,time:'15:00',phone:'41 98000-0009'},false)).status,429);
+// Turnstile is checked only when a secret is configured.
+testIp='10.0.0.10';
+env.TURNSTILE_SECRET='secret';env.TURNSTILE_SITE_KEY='site-key';
+globalThis.fetch=async(url,init)=>Response.json({success:new URLSearchParams(init.body).get('response')==='good-token'});
+assert.equal((await read('/api')).turnstileSiteKey,'site-key');
+const human={...newClient,day:date3,time:'16:00',phone:'51 98000-0001'};
+assert.equal((await request('/api',human,false)).status,409);
+assert.equal((await request('/api',{...human,'cf-turnstile-response':'bad-token'},false)).status,409);
+assert.equal((await request('/api',{...human,'cf-turnstile-response':'good-token'},false)).status,200);
+delete env.TURNSTILE_SECRET;
+assert.equal((await read('/api')).turnstileSiteKey,'');
+console.log('Confirmação pelo WhatsApp, expiração, bloqueio de números e proteções contra robôs validados.');
 await store.close();
 console.log('Banco testado: '+store.dialect+'.');

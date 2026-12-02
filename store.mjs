@@ -10,7 +10,7 @@ export const tables={
  services:{title:TEXT,minutes:INT,price:INT,category:TEXT},
  cards:{title:TEXT,category:TEXT,description:TEXT,service:TEXT,image:TEXT,alt:TEXT,published:BOOL,minutes:INT,price:INT},
  photos:{title:TEXT,alt:TEXT,service:TEXT,image:TEXT,published:BOOL},
- appointments:{day:DAY,time:CLOCK,minutes:INT,zone:TEXT,service:TEXT,title:TEXT,price:INT,category:TEXT,name:TEXT,contact:TEXT,phone:TEXT,whatsappOptIn:BOOL,notifications:JSONV,status:TEXT,createdAt:INT},
+ appointments:{day:DAY,time:CLOCK,minutes:INT,zone:TEXT,service:TEXT,title:TEXT,price:INT,category:TEXT,name:TEXT,contact:TEXT,phone:TEXT,whatsappOptIn:BOOL,notifications:JSONV,status:TEXT,code:TEXT,expiresAt:INT,createdAt:INT},
  expenses:{day:DAY,title:TEXT,amount:INT},
  customers:{name:TEXT,blocked:BOOL,createdAt:INT}
 };

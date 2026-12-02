@@ -36,6 +36,8 @@ function loadState(raw){
  for(const v of state.services)v.category??=v.title;
  state.expenses??=[];
  state.customers??=[];
+ const now=Date.now();
+ for(const a of state.appointments)if(a.status==='Pendente'&&!(a.expiresAt>now))a.status='Expirado';
  state.instagramPosts??=['https://www.instagram.com/reel/DgdeH86B0SY/','https://www.instagram.com/reel/DgYRDdtBcnb/','https://www.instagram.com/reel/DgVuTMFBeYT/'];
  return state;
 }
@@ -69,6 +71,11 @@ function phone(v){
  if(/^55[1-9]\d{9,10}$/.test(national))return '+'+national;
  return null;
 }
+// Pending bookings hold their time until they expire; cancelled and expired ones free it.
+const busy=a=>a.status!=='Cancelado'&&a.status!=='Expirado';
+const overlaps=(a,b)=>a.day===b.day&&minute(a.time)<minute(b.time)+b.minutes&&minute(b.time)<minute(a.time)+a.minutes;
+const HOLD_MINUTES=30, MAX_OPEN_PER_PHONE=2;
+const confirmationCode=()=>String(1000+crypto.getRandomValues(new Uint32Array(1))[0]%9000);
 function options(s,day,id,ignore){
  const svc=ignore?s.appointments.find(a=>a.id===ignore):offering(s,id);
  if(!svc||!date(day)||!s.days.split(',').includes(String(new Date(day+'T00:00Z').getUTCDay())))return [];
@@ -77,7 +84,7 @@ function options(s,day,id,ignore){
  const result=[];
  for(let m=minute(s.open);m+svc.minutes<=minute(s.close);m+=15){
   if(day===now.day&&m<=minute(now.time))continue;
-  if(s.appointments.some(a=>a.id!==ignore&&a.status!=='Cancelado'&&a.day===day&&m<minute(a.time)+a.minutes&&minute(a.time)<m+svc.minutes))continue;
+  if(s.appointments.some(a=>a.id!==ignore&&busy(a)&&a.day===day&&m<minute(a.time)+a.minutes&&minute(a.time)<m+svc.minutes))continue;
   result.push(time(m));
  }
  return result;
@@ -123,9 +130,16 @@ function mutate(s,p,admin){
   if(!tel)fail('Informe um celular válido com DDD, por exemplo (11) 98765-4321.');
   const customer=s.customers.find(c=>c.id===tel);
   if(customer?.blocked)fail('Não foi possível concluir o agendamento. Fale com o salão pelo WhatsApp.');
+  const today=local(s.zone).day;
+  const open=s.appointments.filter(a=>a.phone===tel&&(a.status==='Pendente'||(a.status==='Confirmado'&&a.day>=today))).length;
+  if(open>=MAX_OPEN_PER_PHONE)fail('Você já tem '+MAX_OPEN_PER_PHONE+' agendamentos em aberto. Para marcar outro, fale com o salão pelo WhatsApp.');
   if(customer)customer.name=p.name.trim();else s.customers.push({id:tel,name:p.name.trim(),blocked:false,createdAt:Date.now()});
-  const a={id:crypto.randomUUID(),day:p.day,time:p.time,zone:s.zone,price:svc.price,category:svc.category,minutes:svc.minutes,service:svc.id,title:svc.title,name:p.name.trim(),contact:tel,phone:tel,whatsappOptIn:p.whatsapp===true,notifications:[],status:'Confirmado',createdAt:Date.now()};
-  s.appointments.push(a);return {id:a.id,day:a.day,time:a.time,zone:a.zone,minutes:a.minutes,title:a.title};
+  // With the salon's WhatsApp set, new clients confirm by sending a code; clients who already came are trusted.
+  const trusted=s.appointments.some(a=>a.phone===tel&&a.status==='Concluído');
+  const pending=Boolean(s.whatsapp)&&!trusted;
+  const a={id:crypto.randomUUID(),day:p.day,time:p.time,zone:s.zone,price:svc.price,category:svc.category,minutes:svc.minutes,service:svc.id,title:svc.title,name:p.name.trim(),contact:tel,phone:tel,whatsappOptIn:p.whatsapp===true,notifications:[],status:pending?'Pendente':'Confirmado',createdAt:Date.now()};
+  if(pending)Object.assign(a,{code:confirmationCode(),expiresAt:Date.now()+HOLD_MINUTES*60000});
+  s.appointments.push(a);return {id:a.id,day:a.day,time:a.time,zone:a.zone,minutes:a.minutes,title:a.title,status:a.status,code:a.code,expiresAt:a.expiresAt};
  }
  if(!admin)fail('Acesso restrito.');
  if(p.action==='expense'){
@@ -146,8 +160,24 @@ function mutate(s,p,admin){
  }
  if(p.action==='block'){
   if(!date(p.day)||!clock(p.time)||!Number.isInteger(p.minutes)||p.minutes<15||p.minutes>720||minute(p.time)+p.minutes>1440)fail('Confira a data, o horário e a duração.');
-  if(s.appointments.some(a=>a.day===p.day&&a.status!=='Cancelado'&&minute(a.time)<minute(p.time)+p.minutes&&minute(p.time)<minute(a.time)+a.minutes))fail('Já existe um compromisso nesse intervalo.');
+  if(s.appointments.some(a=>busy(a)&&overlaps(a,p)))fail('Já existe um compromisso nesse intervalo.');
   s.appointments.push({id:crypto.randomUUID(),day:p.day,time:p.time,minutes:p.minutes,title:'Bloqueio',status:'Bloqueado'});return;
+ }
+ if(p.action==='confirm'){
+  const a=s.appointments.find(x=>x.id===p.id&&(x.status==='Pendente'||x.status==='Expirado'));
+  if(!a)fail('Agendamento indisponível.');
+  // An expired booking can still be confirmed if nobody took the time in the meantime.
+  if(s.appointments.some(x=>x!==a&&busy(x)&&overlaps(x,a)))fail('Esse horário já foi ocupado por outro compromisso.');
+  a.status='Confirmado';delete a.expiresAt;return;
+ }
+ if(p.action==='customer-block'){
+  const tel=phone(String(p.id||''));
+  if(!tel)fail('Número inválido.');
+  let c=s.customers.find(x=>x.id===tel);
+  if(!c){c={id:tel,name:'',blocked:false,createdAt:Date.now()};s.customers.push(c)}
+  c.blocked=p.blocked===true;
+  if(c.blocked)for(const a of s.appointments)if(a.phone===tel&&a.status==='Pendente')a.status='Cancelado';
+  return;
  }
  if(p.action==='status'){
   const a=s.appointments.find(a=>a.id===p.id);
@@ -261,6 +291,31 @@ async function instagramFeed(env){
  }
 }
 
+// Booking limits per connection, kept in memory for one hour.
+const MAX_ATTEMPTS_PER_HOUR=10, MAX_BOOKINGS_PER_HOUR=3, attempts=new Map();
+function attemptsFor(ip){
+ const now=Date.now();
+ if(attempts.size>5000)for(const [k,v] of attempts)if(now-v.since>3600000)attempts.delete(k);
+ let entry=attempts.get(ip);
+ if(!entry||now-entry.since>3600000){entry={since:now,attempts:0,created:0};attempts.set(ip,entry)}
+ return entry;
+}
+// Hostinger's proxy appends the visitor's address as the last X-Forwarded-For entry; earlier entries can be forged.
+function clientIp(req){
+ const forwarded=(req.headers.get('x-forwarded-for')||'').split(',').map(x=>x.trim()).filter(Boolean);
+ return forwarded.at(-1)||req.headers.get('x-real-ip')||'local';
+}
+// Cloudflare Turnstile, enabled when TURNSTILE_SECRET is set. If Cloudflare is unreachable the booking goes
+// through (the other limits still apply) rather than locking every client out.
+async function humanCheck(env,response,ip){
+ if(!env.TURNSTILE_SECRET)return true;
+ if(typeof response!=='string'||!response||response.length>2048)return false;
+ try{
+  const r=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response,remoteip:ip}),signal:AbortSignal.timeout(8000)});
+  return (await r.json()).success===true;
+ }catch(e){console.error('Turnstile indisponível:',e.message);return true}
+}
+
 export default {async fetch(req,env){
  const url=new URL(req.url), path=url.pathname;
  if(path==='/instagram'&&req.method==='GET')return instagramFeed(env);
@@ -301,14 +356,24 @@ export default {async fetch(req,env){
    if(url.searchParams.has('month'))return json(availability(s,url.searchParams.get('month'),url.searchParams.get('service')));
    if(url.searchParams.has('day'))return json(options(s,url.searchParams.get('day'),url.searchParams.get('service')));
    const today=local(s.zone).day;
-   return json({instagramPosts:s.instagramPosts,zone:s.zone,today,lastDay:lastDay(today),whatsapp:s.whatsapp||'',services:s.services,cards:s.cards.filter(c=>c.published),photos:s.photos.filter(x=>x.published)});
+   return json({instagramPosts:s.instagramPosts,zone:s.zone,today,lastDay:lastDay(today),whatsapp:s.whatsapp||'',holdMinutes:HOLD_MINUTES,turnstileSiteKey:env.TURNSTILE_SECRET&&env.TURNSTILE_SITE_KEY||'',services:s.services,cards:s.cards.filter(c=>c.published),photos:s.photos.filter(x=>x.published)});
   }
   if(req.method!=='POST')return json({error:'Método inválido.'},405);
   const raw=await req.text();if(raw.length>280000)return json({error:'Arquivo muito grande.'},413);
   const p=JSON.parse(raw);
   if(p.action!=='book'&&!admin)return json({error:'Acesso restrito.'},403);
+  let limit;
+  if(p.action==='book'){
+   // Hidden field that people never see: only bots fill it in.
+   if(p.website)return json({error:'Não foi possível concluir o agendamento.'},409);
+   const ip=clientIp(req);limit=attemptsFor(ip);
+   if(limit.attempts>=MAX_ATTEMPTS_PER_HOUR||limit.created>=MAX_BOOKINGS_PER_HOUR)return json({error:'Muitas tentativas seguidas. Tente novamente mais tarde ou fale com o salão pelo WhatsApp.'},429);
+   limit.attempts++;
+   if(!await humanCheck(env,p['cf-turnstile-response'],ip))return json({error:'Confirme que você não é um robô e tente de novo.'},409);
+  }
   // The store validates and saves inside one locked transaction, so two bookings can never take the same time.
   const result=await env.store.update(raw=>{const s=loadState(raw);return {state:s,result:mutate(s,p,admin)}});
+  if(limit)limit.created++;
   return json({ok:true,result});
  }catch(e){
   if(e.expose)return json({error:e.message},409);

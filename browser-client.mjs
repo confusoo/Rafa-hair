@@ -17,6 +17,7 @@ function fill(select,array,placeholder){
 const booking={today:'',last:'',month:'',avail:{},whatsapp:''};
 let monthToken=0, slotToken=0;
 const monthOf=day=>day.slice(0,7);
+const longDay=day=>new Date(day+'T12:00Z').toLocaleDateString('pt-BR',{timeZone:'UTC',weekday:'long',day:'2-digit',month:'2-digit'});
 const waLink=(number,text)=>'https://wa.me/'+number.replace(/\D/g,'')+'?text='+encodeURIComponent(text);
 const hint=msg=>{id('pick-hint').textContent=msg};
 function clearSlots(){slotToken++;reserve.elements.time.value='';id('slot-box').hidden=true;id('slots').replaceChildren()}
@@ -252,6 +253,11 @@ function publicView(s){
  id('cut-filters').replaceChildren(button('Todos',()=>show('')),...categories.map(c=>button(c,()=>show(c))));show('');
  fill(reserve.elements.service,[...s.cards.filter(c=>c.service).map(c=>({id:'cut:'+c.id,title:c.title+' · '+c.minutes+' min · '+money(c.price)})),...s.services.map(v=>({...v,title:v.title+' · '+money(v.price)}))],'Escolha um serviço');
  Object.assign(booking,{today:s.today,last:s.lastDay,whatsapp:s.whatsapp||''});
+ if(s.turnstileSiteKey&&!window.turnstile){
+  // Cloudflare Turnstile: usually invisible; it only asks for a click when it suspects a bot.
+  window.onTurnstileLoad=()=>{booking.turnstile=window.turnstile.render('#turnstile',{sitekey:s.turnstileSiteKey,language:'pt-br'})};
+  const tag=element('script');tag.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onTurnstileLoad';tag.async=true;document.head.append(tag);
+ }
  if(reserve.elements.service.value)loadMonth(monthOf(s.today),true);else{booking.month=monthOf(s.today);drawPublicMonth()}
  id('services').replaceChildren(...s.services.map(svc=>{
  const c=element('article',null,'card');if(svc.sample){const img=element('img');img.src=svc.sample;img.alt='Ilustração de '+svc.title;img.loading='lazy';c.append(img)}c.append(element('h3',svc.title),element('p',svc.minutes+' min · '+money(svc.price)),button('Agendar',()=>choose(svc.id)));return c}));
@@ -314,7 +320,7 @@ function drawMonth(s){
  while(cursor.getUTCMonth()===monthStart.getUTCMonth()){
   const day=cursor.toISOString().slice(0,10),b=button(String(cursor.getUTCDate()),()=>{selectedDay=day;adminView(s)});
   b.setAttribute('aria-label',format(cursor,{dateStyle:'full'}));b.setAttribute('aria-pressed',String(day===selectedDay));
-  if(s.appointments.some(a=>a.day===day&&a.status!=='Cancelado'))b.classList.add('occupied');
+  if(s.appointments.some(a=>a.day===day&&a.status!=='Cancelado'&&a.status!=='Expirado'))b.classList.add('occupied');
   grid.append(b);cursor.setUTCDate(cursor.getUTCDate()+1);
  }
  for(const [key,step] of [['prev',-1],['next',1]])id(key).onclick=()=>{monthStart.setUTCMonth(monthStart.getUTCMonth()+step);selectedDay=monthStart.toISOString().slice(0,10);adminView(s)};
@@ -351,24 +357,50 @@ function adminView(s){
  for(const [label,action] of [[photo.published?'Retirar do site':'Publicar','toggle'],['Mover para o início','first'],['Remover','delete']])row.append(button(label,()=>{if(action!=='delete'||confirm('Remover esta foto?'))change({action:'photo-edit',id:photo.id,change:action})}));
  c.append(element('p',photo.published?'Publicada':'Rascunho'),row);return c}));
  if(!s.photos.length)id('photos').append(element('p','Nenhuma foto enviada ainda.'));
- id('appointments').replaceChildren(...s.appointments.filter(a=>a.day===selectedDay).sort((a,b)=>(a.day+a.time).localeCompare(b.day+b.time)).map(a=>{
- const c=element('article',null,'card');c.append(element('h3',a.title),element('p',fmt(a.day)+' · '+a.time+' · '+a.minutes+' min'),element('p',a.status));
- if(a.name)c.append(element('p',a.name+' · '+a.contact+(a.phone?(a.whatsappOptIn?' · aceita WhatsApp':' · sem WhatsApp'):'')));
- if(a.phone&&a.status==='Confirmado'){const wa=element('a','Confirmar pelo WhatsApp','btn alt');wa.href=waLink(a.phone,'Olá, '+a.name+'! Confirmando seu horário na Hair Rafa: '+a.title+' em '+fmt(a.day)+', às '+a.time+'. Até lá!');wa.target='_blank';wa.rel='noopener';c.append(wa)}
- const row=element('div',null,'row');
- if(['Confirmado','Bloqueado'].includes(a.status))row.append(button(a.status==='Bloqueado'?'Liberar horário':'Cancelar',()=>{if(confirm('Liberar este horário?'))change({action:'status',id:a.id,status:'Cancelado'})}));
- if(a.status==='Confirmado'){
- for(const label of ['Concluído','Falta'])row.append(button(label,()=>change({action:'status',id:a.id,status:label})));
- const form=element('form');for(const [type,value] of [['date',a.day],['time',a.time]]){const input=element('input');input.type=type;input.name=type==='date'?'day':'time';input.value=value;input.required=true;const label=element('label',type==='date'?'Nova data':'Novo horário');label.append(input);form.append(label)}
- form.append(element('button','Remarcar'));bind(form,p=>change({...p,id:a.id,action:'move'}));c.append(form);
- }
- c.append(row);return c}));
+ const blocked=new Set(s.customers.filter(c=>c.blocked).map(c=>c.id));
+ const pendings=s.appointments.filter(a=>a.status==='Pendente').sort((a,b)=>a.expiresAt-b.expiresAt);
+ id('pending').hidden=!pendings.length;
+ id('pending-list').replaceChildren(...pendings.map(a=>appointmentCard(a,blocked)));
+ id('blocked-list').replaceChildren(...(blocked.size?[...blocked].map(tel=>{
+  const row=element('div',null,'row'), who=s.customers.find(c=>c.id===tel);
+  row.append(element('span',(who?.name?who.name+' · ':'')+tel),button('Desbloquear',()=>change({action:'customer-block',id:tel,blocked:false})));return row;
+ }):[element('p','Nenhum número bloqueado. Use "Bloquear número" num agendamento da Agenda.','muted')]));
+ id('appointments').replaceChildren(...s.appointments.filter(a=>a.day===selectedDay).sort((a,b)=>(a.day+a.time).localeCompare(b.day+b.time)).map(a=>appointmentCard(a,blocked)));
  if(!id('appointments').children.length)id('appointments').append(element('p','Nenhum compromisso para este dia.'));
  id('editservices').replaceChildren(...s.services.map(svc=>{
  const form=element('form',null,'card');
  for(const [key,label,value] of [['title','Serviço',svc.title],['category','Categoria financeira',svc.category],['minutes','Duração em minutos',svc.minutes]]){const field=element('label',label),input=element('input');input.name=key;input.value=value;input.required=true;if(key==='minutes'){input.type='number';input.min=15;input.max=480}field.append(input);form.append(field)}
  form.append(priceField(svc.price),element('button','Salvar serviço'));bind(form,p=>change({...p,price:cents(p.price),minutes:Number(p.minutes),id:svc.id,action:'service'}));return form;
  }));
+}
+function waButton(label,number,text){const wa=element('a',label,'btn alt');wa.href=waLink(number,text);wa.target='_blank';wa.rel='noopener';return wa}
+function appointmentCard(a,blocked){
+ const c=element('article',null,'card');c.append(element('h3',a.title),element('p',fmt(a.day)+' · '+a.time+' · '+a.minutes+' min'));
+ const state=element('p');
+ if(a.status==='Pendente'){
+  const left=Math.max(0,Math.ceil((a.expiresAt-Date.now())/60000));
+  state.append(element('span',left?'Aguardando WhatsApp · '+left+' min':'Expirando',left>10?'badge':'badge late'));
+ }else state.textContent=a.status;
+ c.append(state);
+ if(a.code&&(a.status==='Pendente'||a.status==='Expirado')){const code=element('p');code.append('Código: ',element('span',a.code,'code'));c.append(code)}
+ if(a.name)c.append(element('p',a.name+' · '+a.contact+(a.phone?(a.whatsappOptIn?' · aceita WhatsApp':' · sem WhatsApp'):'')+(blocked.has(a.phone)?' · bloqueado':'')));
+ if(a.phone&&a.status==='Confirmado')c.append(waButton('Confirmar pelo WhatsApp',a.phone,'Olá, '+a.name+'! Confirmando seu horário na Hair Rafa: '+a.title+' em '+fmt(a.day)+', às '+a.time+'. Até lá!'));
+ if(a.phone&&(a.status==='Pendente'||a.status==='Expirado'))c.append(waButton('Abrir conversa',a.phone,'Olá, '+a.name+'! Recebemos seu pedido de horário na Hair Rafa: '+a.title+' em '+fmt(a.day)+', às '+a.time+'.'));
+ const row=element('div',null,'row');
+ if(a.status==='Pendente'||a.status==='Expirado'){
+  const ok=button(a.status==='Expirado'?'Confirmar mesmo assim':'Confirmar',()=>change({action:'confirm',id:a.id}));
+  if(a.status==='Pendente')ok.classList.remove('alt');
+  row.append(ok);
+  if(a.status==='Pendente')row.append(button('Recusar',()=>{if(confirm('Recusar este pedido e liberar o horário?'))change({action:'status',id:a.id,status:'Cancelado'})}));
+ }
+ if(['Confirmado','Bloqueado'].includes(a.status))row.append(button(a.status==='Bloqueado'?'Liberar horário':'Cancelar',()=>{if(confirm('Liberar este horário?'))change({action:'status',id:a.id,status:'Cancelado'})}));
+ if(a.status==='Confirmado'){
+ for(const label of ['Concluído','Falta'])row.append(button(label,()=>change({action:'status',id:a.id,status:label})));
+ const form=element('form');for(const [type,value] of [['date',a.day],['time',a.time]]){const input=element('input');input.type=type;input.name=type==='date'?'day':'time';input.value=value;input.required=true;const label=element('label',type==='date'?'Nova data':'Novo horário');label.append(input);form.append(label)}
+ form.append(element('button','Remarcar'));bind(form,p=>change({...p,id:a.id,action:'move'}));c.append(form);
+ }
+ if(a.phone&&!blocked.has(a.phone))row.append(button('Bloquear número',()=>{if(confirm('Bloquear '+a.phone+'? Esse número não poderá mais agendar pelo site, e os pedidos pendentes dele serão recusados.'))change({action:'customer-block',id:a.phone,blocked:true})}));
+ c.append(row);return c;
 }
 async function refresh(){const s=await api(admin?'?admin':'');if(admin)adminView(s);else publicView(s)}
 id('dismiss').onclick=()=>id('detail').close();
@@ -377,6 +409,8 @@ if(admin){
  const tabs=[...document.querySelectorAll('[data-tab]')];
  tabs.forEach(b=>b.onclick=()=>tabs.forEach(t=>{const active=t===b;id(t.dataset.tab).hidden=!active;t.setAttribute('aria-current',String(active))}));
  tabs[0].click();
+ // Keep pending requests and their countdown current while the Agenda is open, without disturbing a form being filled in.
+ setInterval(()=>{if(!id('agenda').hidden&&!document.hidden&&!id('admin').contains(document.activeElement?.closest('form')))refresh().catch(()=>{})},60000);
  bind(id('block'),p=>change({...p,minutes:Number(p.minutes),action:'block'}));
  bind(id('settings'),p=>change({...p,action:'settings'}));
  bind(id('expense'),async p=>{await post({...p,amount:cents(p.amount),action:'expense'});id('expense').reset();await refresh();status('Despesa registrada.')});
@@ -390,15 +424,25 @@ if(admin){
  reserve.elements.service.onchange=()=>loadMonth(monthOf(booking.today),true);
  for(const [key,step] of [['pub-prev',-1],['pub-next',1]])id(key).onclick=()=>loadMonth(shiftMonth(booking.month,step));
  bind(reserve,async p=>{
- const link=id('calendar'), wa=id('wa-confirm');if(link.href.startsWith('blob:'))URL.revokeObjectURL(link.href);link.hidden=wa.hidden=true;
+ const link=id('calendar'), wa=id('wa-confirm'), hold=id('hold');if(link.href.startsWith('blob:'))URL.revokeObjectURL(link.href);link.hidden=wa.hidden=hold.hidden=true;
  if(!p.day||!p.time)throw Error('Escolha um dia e um horário no calendário.');
  try{
   const {result}=await post({...p,whatsapp:p.whatsapp==='1',action:'book'});
-  status('Agendamento confirmado para '+fmt(result.day)+', às '+result.time+'.',reserve);
-  link.href=URL.createObjectURL(new Blob([ical(result)],{type:'text/calendar'}));link.download='hair-rafa.ics';link.hidden=false;
-  if(booking.whatsapp){wa.href=waLink(booking.whatsapp,'Olá! Acabei de agendar '+result.title+' para '+fmt(result.day)+', às '+result.time+'. Nome: '+p.name.trim()+'.');wa.hidden=false}
+  if(result.status==='Pendente'){
+   // New clients confirm by sending the code from their own WhatsApp, which also proves the number is theirs.
+   status('Horário reservado! Falta só confirmar pelo WhatsApp.',reserve);
+   id('hold-minutes').textContent=Math.max(1,Math.round((result.expiresAt-Date.now())/60000));
+   id('hold-code').textContent=result.code;
+   id('wa-hold').href=waLink(booking.whatsapp,'Olá! Confirmo meu horário na Hair Rafa: '+result.title+', '+longDay(result.day)+', às '+result.time+'. Nome: '+p.name.trim()+'. Código: '+result.code);
+   hold.hidden=false;hold.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  }else{
+   status('Agendamento confirmado para '+fmt(result.day)+', às '+result.time+'.',reserve);
+   link.href=URL.createObjectURL(new Blob([ical(result)],{type:'text/calendar'}));link.download='hair-rafa.ics';link.hidden=false;
+   if(booking.whatsapp){wa.href=waLink(booking.whatsapp,'Olá! Acabei de agendar '+result.title+' para '+fmt(result.day)+', às '+result.time+'. Nome: '+p.name.trim()+'.');wa.hidden=false}
+  }
   await loadMonth(booking.month);
  }catch(e){await loadMonth(booking.month);if(booking.avail[p.day])await selectDay(p.day);throw e}
+ finally{if(booking.turnstile!==undefined)window.turnstile?.reset(booking.turnstile)}
  });
 }
 refresh().catch(e=>status(e.message,admin?null:reserve));
