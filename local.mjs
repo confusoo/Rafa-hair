@@ -21,7 +21,10 @@ async function start(){
    const result=await worker.fetch(new Request(origin+req.url,{method:req.method,headers,...(req.method==='POST'?{body:Readable.toWeb(req),duplex:'half'}:{})}),{DB,INSTAGRAM_ACCESS_TOKEN:process.env.INSTAGRAM_ACCESS_TOKEN,ADMIN_PASSWORD:process.env.HAIR_RAFA_ADMIN_PASSWORD||'',SESSION_SECRET,LOCAL_PRIVATE:true});
    res.writeHead(result.status,Object.fromEntries(result.headers));
    if(result.body)Readable.fromWeb(result.body).pipe(res);else res.end();
-   }catch{res.writeHead(500).end('Erro na execu��o local.')}
+   }catch(error){
+    console.error('Falha ao processar '+req.method+' '+req.url+':',error);
+    res.writeHead(500).end('Erro na execu��o local.');
+   }
   });
   const lastPort=Math.min(port+20,65535);
   server.on('error',error=>{
