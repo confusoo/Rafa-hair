@@ -15,11 +15,11 @@ function fill(select,array,placeholder){
 }
 async function times(){
  const {day,service,time}=reserve.elements, key=day.value+'|'+service.value;
- fill(time,[],'Carregando.');
- if(!day.value||!service.value){fill(time,[],'Escolha servi�o e data');return}
+ fill(time,[],'Carregando…');
+ if(!day.value||!service.value){fill(time,[],'Escolha serviço e data');return}
  try{
  const list=await api('?'+new URLSearchParams({day:day.value,service:service.value}));
- if(key===day.value+'|'+service.value)fill(time,list.map(x=>({id:x,title:x})),list.length?'Escolha um hor�rio':'Sem hor�rios livres');
+ if(key===day.value+'|'+service.value)fill(time,list.map(x=>({id:x,title:x})),list.length?'Escolha um horário':'Sem horários livres');
  }catch(e){if(key===day.value+'|'+service.value)fill(time,[],e.message)}
 }
 function choose(service){if(service)reserve.elements.service.value=service;times();location.hash='agendar'}
@@ -37,30 +37,122 @@ function photoCard(photo){const c=element('article',null,'card'), image=element(
 const money=cents=>(cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const cents=value=>Math.round(Number(value)*100);
 function priceField(value){
- const label=element('label','Pre�o (R$)'),input=element('input');input.name='price';input.type='number';input.step='.01';input.min=0;input.required=true;input.value=(value/100).toFixed(2);label.append(input);return label;
+ const label=element('label','Preço (R$)'),input=element('input');input.name='price';input.type='number';input.step='.01';input.min=0;input.required=true;input.value=(value/100).toFixed(2);label.append(input);return label;
+}
+const PALETTE=['#68465d','#9a6b85','#7f9a7a','#d9a27a','#5a7d8a','#c99aa8','#b8b0c7','#e0c097'];
+const svgEl=(tag,attrs={})=>{const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);return e};
+const monthLabel=(m,opts={month:'long',year:'numeric'})=>new Date(m+'-15T12:00Z').toLocaleDateString('pt-BR',{timeZone:'UTC',...opts});
+const shiftMonth=(m,step)=>{const d=new Date(m+'-15T12:00Z');d.setUTCMonth(d.getUTCMonth()+step);return d.toISOString().slice(0,7)};
+const percent=(part,whole)=>whole?Math.round(part/whole*100)+'%':'—';
+function donut(entries,total){
+ const size=170,r=62,cx=size/2,cy=size/2,svg=svgEl('svg',{viewBox:'0 0 '+size+' '+size,class:'donut',role:'img','aria-label':'Gráfico de receita por categoria'});
+ if(entries.length===1){svg.append(svgEl('circle',{cx,cy,r,fill:'none',stroke:PALETTE[0],'stroke-width':30}))}
+ else{
+  let angle=-Math.PI/2;
+  entries.forEach(([,value],i)=>{
+   const sweep=value/total*Math.PI*2,end=angle+sweep,large=sweep>Math.PI?1:0;
+   const x1=cx+r*Math.cos(angle),y1=cy+r*Math.sin(angle),x2=cx+r*Math.cos(end),y2=cy+r*Math.sin(end);
+   svg.append(svgEl('path',{d:'M'+x1+' '+y1+' A'+r+' '+r+' 0 '+large+' 1 '+x2+' '+y2,fill:'none',stroke:PALETTE[i%PALETTE.length],'stroke-width':30,'stroke-linecap':'butt'}));
+   angle=end;
+  });
+ }
+ const label=svgEl('text',{x:cx,y:cy-4,'text-anchor':'middle','font-size':11,fill:'#62545f'});label.textContent='Total';
+ const value=svgEl('text',{x:cx,y:cy+16,'text-anchor':'middle','font-size':15,'font-weight':600,fill:'#392f37'});value.textContent=money(total);
+ svg.append(label,value);return svg;
+}
+function trendChart(months,series){
+ const w=640,h=220,pad={l:54,r:12,t:12,b:30},iw=w-pad.l-pad.r,ih=h-pad.t-pad.b;
+ const peak=Math.max(1,...months.flatMap(m=>[series.revenue.get(m)||0,series.expenses.get(m)||0]));
+ const step=Math.pow(10,Math.floor(Math.log10(peak)))/2,top=Math.ceil(peak/step)*step;
+ const svg=svgEl('svg',{viewBox:'0 0 '+w+' '+h,class:'chart',role:'img','aria-label':'Receita e despesas por mês'});
+ for(let i=0;i<=4;i++){const y=pad.t+ih-ih*i/4;svg.append(svgEl('line',{x1:pad.l,x2:w-pad.r,y1:y,y2:y,stroke:'#e6dbe1'}));const t=svgEl('text',{x:pad.l-8,y:y+4,'text-anchor':'end'});t.textContent=money(top*i/4).replace(/,00$/,'');svg.append(t)}
+ const slot=iw/months.length,bar=Math.min(26,slot*.3);
+ months.forEach((m,i)=>{
+  const x=pad.l+slot*i+slot/2;
+  for(const [key,color,offset] of [['revenue','#68465d',-bar-2],['expenses','#d9a27a',2]]){
+   const v=series[key].get(m)||0,bh=ih*v/top;
+   const rect=svgEl('rect',{x:x+offset,y:pad.t+ih-bh,width:bar,height:bh,rx:5,fill:color});
+   const title=svgEl('title');title.textContent=monthLabel(m)+' · '+(key==='revenue'?'Receita ':'Despesas ')+money(v);rect.append(title);svg.append(rect);
+  }
+  const t=svgEl('text',{x,y:h-8,'text-anchor':'middle'});t.textContent=monthLabel(m,{month:'short'}).replace('.','');svg.append(t);
+ });
+ return svg;
+}
+function kpi(label,value,accent,note,direction){
+ const tile=element('article',null,'kpi');tile.style.setProperty('--accent',accent);
+ tile.append(element('span',label),element('strong',money(value)));
+ if(note)tile.append(element('small',note,direction));
+ return tile;
 }
 function drawFinance(s){
  const select=id('period'),previous=select.value||'all';
  const months=[...new Set([...s.appointments,...s.expenses].map(x=>x.day.slice(0,7)))].sort().reverse();
- fill(select,[{id:'all',title:'Todo o per�odo'},...months.map(m=>({id:m,title:new Date(m+'-15T12:00Z').toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}))]);
+ fill(select,[{id:'all',title:'Todo o período'},...months.map(m=>({id:m,title:monthLabel(m)}))]);
  select.value=months.includes(previous)?previous:'all';
+ const sum=(list,key)=>list.reduce((v,x)=>v+(x[key]??0),0);
+ const completedIn=m=>s.appointments.filter(a=>a.status==='Concluído'&&(m==='all'||a.day.startsWith(m)));
+ const expensesIn=m=>s.expenses.filter(e=>m==='all'||e.day.startsWith(m));
  function render(){
-  const inPeriod=x=>select.value==='all'||x.day.startsWith(select.value);
-  const completed=s.appointments.filter(a=>inPeriod(a)&&a.status==='Conclu�do');
-  const expenses=s.expenses.filter(inPeriod);
-  const total=list=>list.reduce((v,a)=>v+(a.price??0),0);
-  const revenue=total(completed),cost=expenses.reduce((v,e)=>v+e.amount,0);
-  const projected=total(s.appointments.filter(a=>a.status==='Confirmado'&&inPeriod(a)));
-  id('totals').replaceChildren(...[['Receita conclu�da',revenue],['Despesas',cost],['Saldo do per�odo',revenue-cost],['Agenda confirmada',projected]].map(([label,v])=>{
-   const tile=element('article',null,'card');tile.append(element('span',label),element('strong',money(v)));return tile;
-  }));
+  const period=select.value,completed=completedIn(period),expenses=expensesIn(period);
+  const revenue=sum(completed,'price'),cost=sum(expenses,'amount'),net=revenue-cost;
+  const projected=sum(s.appointments.filter(a=>a.status==='Confirmado'&&(period==='all'||a.day.startsWith(period))),'price');
+  id('fin-subtitle').textContent=(period==='all'?'Todo o período':monthLabel(period))+' · '+completed.length+' atendimento(s) concluído(s)';
+  const compare=(current,before)=>{
+   if(period==='all')return [];
+   if(!before)return [current?'Sem base no mês anterior':'Nada registrado','']; 
+   const delta=Math.round((current-before)/before*100);
+   return [(delta>=0?'▲ ':'▼ ')+Math.abs(delta)+'% vs. '+monthLabel(shiftMonth(period,-1),{month:'short'}),delta>=0?'up':'down'];
+  };
+  const prevMonth=period==='all'?null:shiftMonth(period,-1);
+  const prevRevenue=prevMonth?sum(completedIn(prevMonth),'price'):0,prevCost=prevMonth?sum(expensesIn(prevMonth),'amount'):0;
+  const [revNote,revDir]=compare(revenue,prevRevenue);
+  const [costNote,costDir]=compare(cost,prevCost);
+  id('totals').replaceChildren(
+   kpi('Receita',revenue,'#68465d',revNote,revDir),
+   kpi('Despesas',cost,'#d9a27a',costNote,costDir==='up'?'down':costDir==='down'?'up':''),
+   kpi('Lucro líquido',net,net>=0?'#7f9a7a':'#b4433a',revenue?'Margem de '+percent(net,revenue):'',net>=0?'up':'down'),
+   kpi('A receber',projected,'#5a7d8a','Agenda confirmada')
+  );
+  const peak=Math.max(revenue,cost,1);
+  const pnl=element('div',null,'pnl');
+  for(const [label,value,color] of [['Receita',revenue,'#68465d'],['Despesas',cost,'#d9a27a']]){
+   const row=element('div',null,'pnl-row'),bar=element('div',null,'bar'),fillBar=element('i');
+   fillBar.style.width=(value/peak*100)+'%';fillBar.style.setProperty('--accent',color);bar.append(fillBar);
+   row.append(element('span',label),bar,element('strong',money(value)));pnl.append(row);
+  }
+  const netRow=element('div',null,'pnl-net'),netValue=element('strong',money(net));netValue.style.color=net>=0?'#2f7a4b':'#b4433a';
+  netRow.append(element('span','Lucro líquido'),netValue);pnl.append(netRow);
+  id('pnl').replaceChildren(pnl);
+  id('pnl-note').textContent=revenue?percent(cost,revenue)+' da receita vai para despesas':'';
   const categories=new Map();
   for(const a of completed.filter(a=>Number.isInteger(a.price))){const key=a.category||a.title;categories.set(key,(categories.get(key)||0)+a.price)}
-  const rows=[...categories].sort((a,b)=>b[1]-a[1]).map(([name,value])=>{const row=element('div',null,'ledger');row.append(element('span',name),element('strong',money(value)));return row});
-  id('breakdown').replaceChildren(...(rows.length?rows:[element('p','Nenhum atendimento conclu�do com pre�o neste per�odo.')]));
+  const entries=[...categories].sort((a,b)=>b[1]-a[1]);
+  if(entries.length){
+   const wrap=element('div',null,'donut-wrap'),legend=element('ul',null,'legend');
+   legend.append(...entries.map(([name,value],i)=>{const li=element('li'),dot=element('i');dot.style.setProperty('--c',PALETTE[i%PALETTE.length]);const label=element('span',name);label.append(element('small',percent(value,revenue)));li.append(dot,label,element('strong',money(value)));return li}));
+   wrap.append(donut(entries,revenue),legend);id('breakdown').replaceChildren(wrap);
+  }else id('breakdown').replaceChildren(element('p','Nenhum atendimento concluído com preço neste período.','empty'));
+  const last=period==='all'?(months[0]||new Date().toISOString().slice(0,7)):period;
+  const range=Array.from({length:6},(_,i)=>shiftMonth(last,i-5));
+  const series={revenue:new Map(),expenses:new Map()};
+  for(const a of s.appointments)if(a.status==='Concluído')series.revenue.set(a.day.slice(0,7),(series.revenue.get(a.day.slice(0,7))||0)+(a.price??0));
+  for(const e of s.expenses)series.expenses.set(e.day.slice(0,7),(series.expenses.get(e.day.slice(0,7))||0)+e.amount);
+  const chartLegend=element('div',null,'chart-legend');
+  for(const [label,color] of [['Receita','#68465d'],['Despesas','#d9a27a']]){const item=element('span',label),dot=element('i');dot.style.background=color;item.prepend(dot);chartLegend.append(item)}
+  id('trend').replaceChildren(trendChart(range,series),chartLegend);
   const missing=completed.filter(a=>a.price==null).length;
-  id('legacy').textContent=missing?missing+' atendimento(s) antigo(s) sem pre�o registrado.':'';
-  id('expenses').replaceChildren(...expenses.map(e=>{const row=element('div',null,'ledger');row.append(element('span',fmt(e.day)+' � '+e.title),element('strong',money(e.amount)),button('Excluir',()=>{if(confirm('Excluir esta despesa?'))change({action:'remove-expense',id:e.id})}));return row}));
+  id('legacy').textContent=missing?missing+' atendimento(s) antigo(s) sem preço registrado.':'';
+  id('expense-total').textContent=expenses.length?money(cost):'';
+  if(expenses.length){
+   const table=element('table',null,'table'),head=element('thead'),headRow=element('tr'),body=element('tbody');
+   for(const [label,cls] of [['Data',''],['Descrição',''],['Valor','num'],['','']])headRow.append(element('th',label,cls));head.append(headRow);
+   body.append(...[...expenses].sort((a,b)=>b.day.localeCompare(a.day)).map(e=>{
+    const row=element('tr'),actions=element('td');
+    actions.append(button('Excluir',()=>{if(confirm('Excluir esta despesa?'))change({action:'remove-expense',id:e.id})}));
+    row.append(element('td',fmt(e.day),'muted'),element('td',e.title),element('td',money(e.amount),'num'),actions);return row;
+   }));
+   table.append(head,body);id('expenses').replaceChildren(table);
+  }else id('expenses').replaceChildren(element('p','Nenhuma despesa neste período.','empty'));
  }
  select.onchange=render;render();
 }
@@ -74,13 +166,15 @@ function syncCutCarousel(){
  const stops=[...new Set(offsets.map(offset=>Math.min(offset,max)))];
  id('cut-controls').hidden=stops.length<2;
  const at=stops.reduce((best,offset,i)=>Math.abs(offset-track.scrollLeft)<Math.abs(stops[best]-track.scrollLeft)?i:best,0);
- prev.disabled=at===0;
- next.disabled=at>=stops.length-1;
  const position=(at+1)+' / '+stops.length;
  if(id('cut-position').textContent!==position)id('cut-position').textContent=position;
- const go=step=>track.scrollTo({left:stops[at+step],behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
- prev.onclick=()=>go(-1);
- next.onclick=()=>go(1);
+ const motion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth';
+ const goTo=i=>track.scrollTo({left:stops[i],behavior:motion()});
+ const dots=id('cut-dots');
+ if(dots.children.length!==stops.length)dots.replaceChildren(...stops.map((_,i)=>{const b=element('button');b.type='button';b.setAttribute('aria-label','Ir para o grupo '+(i+1)+' de '+stops.length);return b}));
+ [...dots.children].forEach((b,i)=>{b.setAttribute('aria-current',String(i===at));b.onclick=()=>goTo(i)});
+ prev.onclick=()=>goTo((at-1+stops.length)%stops.length);
+ next.onclick=()=>goTo((at+1)%stops.length);
 }
 function publicView(s){
  drawInstagram(s.instagramPosts||[]);
@@ -89,8 +183,8 @@ function publicView(s){
  function show(category){
   id('cuts').replaceChildren(...s.cards.filter(c=>!category||c.category===category).map(c=>{
    const tile=element('article',null,'card cut');
-   if(c.image||c.sample){const img=element('img');img.src=c.image||c.sample;img.alt=c.image?(c.alt||c.title):'Imagem ilustrativa � '+c.title;img.loading='lazy';tile.append(img)}
-   tile.append(element('span',c.category+' � '+c.minutes+' min � '+money(c.price),'cut-category'),element('h3',c.title),element('p',c.description));
+   if(c.image||c.sample){const img=element('img');img.src=c.image||c.sample;img.alt=c.image?(c.alt||c.title):'Imagem ilustrativa · '+c.title;img.loading='lazy';tile.append(img)}
+   tile.append(element('span',c.category+' · '+c.minutes+' min · '+money(c.price),'cut-category'),element('h3',c.title),element('p',c.description));
    if(c.service){const row=element('div',null,'row');row.append(button('Agendar este corte',()=>choose('cut:'+c.id)));tile.append(row)}
    return tile;
   }));
@@ -100,20 +194,20 @@ function publicView(s){
  }
  id('cut-filters').replaceChildren(button('Todos',()=>show('')),...categories.map(c=>button(c,()=>show(c))));show('');
  reserve.elements.day.min=s.today;
- fill(reserve.elements.service,[...s.cards.filter(c=>c.service).map(c=>({id:'cut:'+c.id,title:c.title+' � '+c.minutes+' min � '+money(c.price)})),...s.services.map(v=>({...v,title:v.title+' � '+money(v.price)}))],'Escolha um servi�o');
+ fill(reserve.elements.service,[...s.cards.filter(c=>c.service).map(c=>({id:'cut:'+c.id,title:c.title+' · '+c.minutes+' min · '+money(c.price)})),...s.services.map(v=>({...v,title:v.title+' · '+money(v.price)}))],'Escolha um serviço');
  id('services').replaceChildren(...s.services.map(svc=>{
- const c=element('article',null,'card');if(svc.sample){const img=element('img');img.src=svc.sample;img.alt='Ilustra��o de '+svc.title;img.loading='lazy';c.append(img)}c.append(element('h3',svc.title),element('p',svc.minutes+' min � '+money(svc.price)),button('Agendar',()=>choose(svc.id)));return c}));
+ const c=element('article',null,'card');if(svc.sample){const img=element('img');img.src=svc.sample;img.alt='Ilustração de '+svc.title;img.loading='lazy';c.append(img)}c.append(element('h3',svc.title),element('p',svc.minutes+' min · '+money(svc.price)),button('Agendar',()=>choose(svc.id)));return c}));
  id('trabalhos').hidden=!s.photos.length;
  if(!s.photos.length){q('.hero .btn').href='#cortes';q('.hero .btn').textContent='Explorar cortes';q('a[href="/#trabalhos"]').hidden=true}
  id('gallery').replaceChildren(...(s.photos.length?s.photos.map(photo=>{
  const c=photoCard(photo);c.append(button('Ver trabalho',()=>{
  const detail=photoCard(photo);
- if(photo.service)detail.append(button('Agendar este servi�o',()=>{id('detail').close();choose(photo.service)}));
+ if(photo.service)detail.append(button('Agendar este serviço',()=>{id('detail').close();choose(photo.service)}));
  id('detailbody').replaceChildren(detail);id('detail').showModal();
  }));return c}):[element('p','Em breve, trabalhos selecionados pela Rafa.')]));
  if(s.photos.length){id('hero').src=s.photos[0].image;id('hero').alt=s.photos[0].alt}
 }
-async function change(p){try{await post(p);await refresh();status('Altera��o salva.')}catch(e){status(e.message)}}
+async function change(p){try{await post(p);await refresh();status('Alteração salva.')}catch(e){status(e.message)}}
 async function shrink(file){
  const img=new Image(), url=URL.createObjectURL(file);
  try{img.src=url;await img.decode();const canvas=document.createElement('canvas'),scale=Math.min(1,1000/Math.max(img.width,img.height));canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);for(const quality of [.84,.65,.45,.28]){const data=canvas.toDataURL('image/jpeg',quality);if(data.length<=150000)return data}throw Error('Use uma foto menor.')}finally{URL.revokeObjectURL(url)}
@@ -122,18 +216,18 @@ const fmt=day=>day.split('-').reverse().join('/');
 function cardForm(card,services,photos){
  const form=element('form',null,'card');
  form.append(element('h3',card?.title||'Novo card'));
- for(const [key,label,max] of [['title','Nome do corte',100],['category','Categoria',60],['description','Descri��o',400],['alt','Descri��o da foto',160]]){
+ for(const [key,label,max] of [['title','Nome do corte',100],['category','Categoria',60],['description','Descrição',400],['alt','Descrição da foto',160]]){
   const field=element('label',label),input=element(key==='description'?'textarea':'input');
   input.name=key;input.maxLength=max;input.value=card?.[key]||'';input.required=key!=='alt';field.append(input);form.append(field);
  }
- const durationLabel=element('label','Dura��o do corte (minutos)'),duration=element('input');
+ const durationLabel=element('label','Duração do corte (minutos)'),duration=element('input');
  duration.type='number';duration.name='minutes';duration.min='5';duration.max='480';duration.required=true;duration.value=card?.minutes??60;
  durationLabel.append(duration);form.append(durationLabel,priceField(card?.price??0));
- const serviceLabel=element('label','Servi�o vinculado'), service=element('select');service.name='service';fill(service,services,'Sem servi�o');service.value=card?.service||'';serviceLabel.append(service);form.append(serviceLabel);
+ const serviceLabel=element('label','Serviço vinculado'), service=element('select');service.name='service';fill(service,services,'Sem serviço');service.value=card?.service||'';serviceLabel.append(service);form.append(serviceLabel);
  const libraryLabel=element('label','Usar foto da galeria'), library=element('select');library.name='library';fill(library,photos,'Manter a foto atual');libraryLabel.append(library);form.append(libraryLabel);
  const fileLabel=element('label','Enviar nova foto'),file=element('input');file.name='file';file.type='file';file.accept='image/*';fileLabel.append(file);form.append(fileLabel);
  if(card?.image||card?.sample){const img=element('img');img.src=card.image||card.sample;img.alt=card.alt||card.title;form.append(img)}
- for(const [key,label,checked] of [['published','Exibir na p�gina inicial',card?.published??true],['removeImage','Remover foto atual',false]]){
+ for(const [key,label,checked] of [['published','Exibir na página inicial',card?.published??true],['removeImage','Remover foto atual',false]]){
   if(key==='removeImage'&&!card?.image)continue;
   const field=element('label',label,'check'),input=element('input');input.name=key;input.type='checkbox';input.checked=checked;field.prepend(input);form.append(field);
  }
@@ -170,8 +264,8 @@ function drawMonth(s){
 
 function renderCatalogPhotos(s){
  const cards=s.cards.filter(item=>item.image||item.sample).map(item=>({...item,source:item.image||item.sample,kind:item.published?'Corte publicado':'Corte oculto',editable:true}));
- const services=s.services.filter(item=>item.sample).map(item=>({...item,source:item.sample,kind:'Servi�o'}));
- const entries=[{title:'Capa da p�gina inicial',source:s.photos.find(photo=>photo.published)?.image||'/capa.jpg',kind:'Capa'},...cards,...services];
+ const services=s.services.filter(item=>item.sample).map(item=>({...item,source:item.sample,kind:'Serviço'}));
+ const entries=[{title:'Capa da página inicial',source:s.photos.find(photo=>photo.published)?.image||'/capa.jpg',kind:'Capa'},...cards,...services];
  id('catalog-photos').replaceChildren(...entries.map(item=>{
   const tile=photoCard({image:item.source,title:item.title,alt:item.alt||item.title});
   tile.append(element('p',item.kind,'muted'));
@@ -192,28 +286,28 @@ function adminView(s){
  id('card-list').replaceChildren(...s.cards.map(c=>editor(c.title,cardForm(c,s.services,s.photos))));
  drawMonth(s);
  for(const k of ['zone','open','close','days'])id('settings').elements[k].value=s[k];
- fill(id('photo').elements.service,s.services,'Sem servi�o vinculado');
+ fill(id('photo').elements.service,s.services,'Sem serviço vinculado');
  id('photos').replaceChildren(...s.photos.map(photo=>{
  const c=photoCard(photo), row=element('div',null,'row');
- for(const [label,action] of [[photo.published?'Retirar do site':'Publicar','toggle'],['Mover para o in�cio','first'],['Remover','delete']])row.append(button(label,()=>{if(action!=='delete'||confirm('Remover esta foto?'))change({action:'photo-edit',id:photo.id,change:action})}));
+ for(const [label,action] of [[photo.published?'Retirar do site':'Publicar','toggle'],['Mover para o início','first'],['Remover','delete']])row.append(button(label,()=>{if(action!=='delete'||confirm('Remover esta foto?'))change({action:'photo-edit',id:photo.id,change:action})}));
  c.append(element('p',photo.published?'Publicada':'Rascunho'),row);return c}));
  if(!s.photos.length)id('photos').append(element('p','Nenhuma foto enviada ainda.'));
  id('appointments').replaceChildren(...s.appointments.filter(a=>a.day===selectedDay).sort((a,b)=>(a.day+a.time).localeCompare(b.day+b.time)).map(a=>{
- const c=element('article',null,'card');c.append(element('h3',a.title),element('p',fmt(a.day)+' � '+a.time+' � '+a.minutes+' min'),element('p',a.status));
- if(a.name)c.append(element('p',a.name+' � '+a.contact));
+ const c=element('article',null,'card');c.append(element('h3',a.title),element('p',fmt(a.day)+' · '+a.time+' · '+a.minutes+' min'),element('p',a.status));
+ if(a.name)c.append(element('p',a.name+' · '+a.contact));
  const row=element('div',null,'row');
- if(['Confirmado','Bloqueado'].includes(a.status))row.append(button(a.status==='Bloqueado'?'Liberar hor�rio':'Cancelar',()=>{if(confirm('Liberar este hor�rio?'))change({action:'status',id:a.id,status:'Cancelado'})}));
+ if(['Confirmado','Bloqueado'].includes(a.status))row.append(button(a.status==='Bloqueado'?'Liberar horário':'Cancelar',()=>{if(confirm('Liberar este horário?'))change({action:'status',id:a.id,status:'Cancelado'})}));
  if(a.status==='Confirmado'){
- for(const label of ['Conclu�do','Falta'])row.append(button(label,()=>change({action:'status',id:a.id,status:label})));
- const form=element('form');for(const [type,value] of [['date',a.day],['time',a.time]]){const input=element('input');input.type=type;input.name=type==='date'?'day':'time';input.value=value;input.required=true;const label=element('label',type==='date'?'Nova data':'Novo hor�rio');label.append(input);form.append(label)}
+ for(const label of ['Concluído','Falta'])row.append(button(label,()=>change({action:'status',id:a.id,status:label})));
+ const form=element('form');for(const [type,value] of [['date',a.day],['time',a.time]]){const input=element('input');input.type=type;input.name=type==='date'?'day':'time';input.value=value;input.required=true;const label=element('label',type==='date'?'Nova data':'Novo horário');label.append(input);form.append(label)}
  form.append(element('button','Remarcar'));bind(form,p=>change({...p,id:a.id,action:'move'}));c.append(form);
  }
  c.append(row);return c}));
  if(!id('appointments').children.length)id('appointments').append(element('p','Nenhum compromisso para este dia.'));
  id('editservices').replaceChildren(...s.services.map(svc=>{
  const form=element('form',null,'card');
- for(const [key,label,value] of [['title','Servi�o',svc.title],['category','Categoria financeira',svc.category],['minutes','Dura��o em minutos',svc.minutes]]){const field=element('label',label),input=element('input');input.name=key;input.value=value;input.required=true;if(key==='minutes'){input.type='number';input.min=15;input.max=480}field.append(input);form.append(field)}
- form.append(priceField(svc.price),element('button','Salvar servi�o'));bind(form,p=>change({...p,price:cents(p.price),minutes:Number(p.minutes),id:svc.id,action:'service'}));return form;
+ for(const [key,label,value] of [['title','Serviço',svc.title],['category','Categoria financeira',svc.category],['minutes','Duração em minutos',svc.minutes]]){const field=element('label',label),input=element('input');input.name=key;input.value=value;input.required=true;if(key==='minutes'){input.type='number';input.min=15;input.max=480}field.append(input);form.append(field)}
+ form.append(priceField(svc.price),element('button','Salvar serviço'));bind(form,p=>change({...p,price:cents(p.price),minutes:Number(p.minutes),id:svc.id,action:'service'}));return form;
  }));
 }
 async function refresh(){const s=await api(admin?'?admin':'');if(admin)adminView(s);else publicView(s)}
@@ -228,14 +322,14 @@ if(admin){
  bind(id('expense'),async p=>{await post({...p,amount:cents(p.amount),action:'expense'});id('expense').reset();await refresh();status('Despesa registrada.')});
  bind(id('ig-form'),p=>change({...p,action:'ig-posts'}));
  bind(id('newservice'),p=>change({...p,price:cents(p.price),minutes:Number(p.minutes),action:'service'}));
- bind(id('photo'),async p=>{let image;try{image=await shrink(p.file)}catch{throw Error('N�o foi poss�vel abrir a foto. Tente um arquivo JPG ou PNG.')}await post({title:p.title,alt:p.alt,service:p.service,image,published:!!p.publish,action:'photo'});id('photo').reset();await refresh();status(p.publish?'Foto publicada.':'Rascunho salvo.')});
+ bind(id('photo'),async p=>{let image;try{image=await shrink(p.file)}catch{throw Error('Não foi possível abrir a foto. Tente um arquivo JPG ou PNG.')}await post({title:p.title,alt:p.alt,service:p.service,image,published:!!p.publish,action:'photo'});id('photo').reset();await refresh();status(p.publish?'Foto publicada.':'Rascunho salvo.')});
 }else{
  id('cuts').addEventListener('scroll',syncCutCarousel,{passive:true});
  new ResizeObserver(syncCutCarousel).observe(id('cuts'));
  reserve.elements.day.onchange=reserve.elements.service.onchange=times;
  bind(reserve,async p=>{
  const link=id('calendar');if(link.href.startsWith('blob:'))URL.revokeObjectURL(link.href);link.hidden=true;
- try{const {result}=await post({...p,action:'book'});status('Agendamento confirmado para '+fmt(result.day)+', �s '+result.time+'.',reserve);link.href=URL.createObjectURL(new Blob([ical(result)],{type:'text/calendar'}));link.download='hair-rafa.ics';link.hidden=false;await times()}catch(e){await times();throw e}
+ try{const {result}=await post({...p,action:'book'});status('Agendamento confirmado para '+fmt(result.day)+', às '+result.time+'.',reserve);link.href=URL.createObjectURL(new Blob([ical(result)],{type:'text/calendar'}));link.download='hair-rafa.ics';link.hidden=false;await times()}catch(e){await times();throw e}
  });
 }
 refresh().catch(e=>status(e.message,admin?null:reserve));
@@ -244,7 +338,7 @@ function drawInstagram(posts){
  fetch('/instagram').then(r=>r.json()).then(({photos})=>{
   const track=id('ig-track');
   if(!photos.length){
-   for(const url of posts){const frame=element('iframe');frame.src=url+'embed/';frame.title='Publica��o de @hairrafa';frame.loading='lazy';track.append(frame)}
+   for(const url of posts){const frame=element('iframe');frame.src=url+'embed/';frame.title='Publicação de @hairrafa';frame.loading='lazy';frame.scrolling='no';frame.allow='encrypted-media';track.append(frame)}
   }
   for(const photo of photos){
    const link=element('a'),img=element('img');link.href=photo.link;img.src=photo.image;img.alt=photo.alt;img.loading='lazy';link.append(img);track.append(link);
@@ -252,5 +346,11 @@ function drawInstagram(posts){
   id('ig-controls').hidden=track.children.length<2;
   for(const [key,step] of [['ig-prev',-1],['ig-next',1]])id(key).onclick=()=>track.scrollBy({left:step*(track.firstElementChild.clientWidth+14),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
  }).catch(()=>{});
-
 }
+addEventListener('message',e=>{
+ if(!/^https:\/\/(www\.)?instagram\.com$/.test(e.origin))return;
+ let data;try{data=typeof e.data==='string'?JSON.parse(e.data):e.data}catch{return}
+ const height=Number(data?.details?.height);
+ if(data?.type!=='MEASURE'||!(height>0))return;
+ for(const frame of document.querySelectorAll('.ig-track iframe'))if(frame.contentWindow===e.source)frame.style.height=Math.min(1000,Math.max(360,Math.ceil(height)))+'px';
+});

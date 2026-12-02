@@ -1,10 +1,10 @@
 import { html, script, cover,catalog } from './assets.mjs';
 const defaults=[
- ['long-bob','Long bob','M�dios','Comprimento na altura dos ombros, com pontas que emolduram o rosto.'],
+ ['long-bob','Long bob','Médios','Comprimento na altura dos ombros, com pontas que emolduram o rosto.'],
  ['pixie','Pixie','Curtos','Corte curto com textura e movimento no topo.'],
- ['camadas','Camadas longas','Longos','Camadas que distribuem o volume e d�o movimento ao comprimento.'],
+ ['camadas','Camadas longas','Longos','Camadas que distribuem o volume e dão movimento ao comprimento.'],
  ['franja','Franja cortina','Franjas','Mechas frontais divididas ao meio, com contorno mais longo nas laterais.'],
- ['bob','Bob reto','Curtos','Linha reta pr�xima ao queixo, com acabamento definido.'],
+ ['bob','Bob reto','Curtos','Linha reta próxima ao queixo, com acabamento definido.'],
  ['cacheado','Corte em camadas para cachos','Cacheados','Camadas adaptadas ao volume e ao caimento natural dos cachos.']
 ].map(([id,title,category,description])=>({id,title,category,description,service:'corte',image:'',alt:'',published:true}));
 const suggestedMinutes={'long-bob':55,pixie:45,camadas:65,franja:20,bob:50,cacheado:80};
@@ -12,6 +12,21 @@ const amounts={'long-bob':3500,pixie:3000,camadas:4000,franja:1500,bob:3200,cach
 const validPrice=v=>Number.isSafeInteger(v)&&v>=0&&v<=99999999;
 function loadState(row){
  const state={...structuredClone(seed),...(row?JSON.parse(row.data):{})};
+ // Repair known values saved by versions with broken source encoding.
+ const repairedLabels=new Map([
+  ['M\ufffddios','Médios'],
+  ['Camadas que distribuem o volume e d\ufffdo movimento ao comprimento.','Camadas que distribuem o volume e dão movimento ao comprimento.'],
+  ['Linha reta pr\ufffdxima ao queixo, com acabamento definido.','Linha reta próxima ao queixo, com acabamento definido.'],
+  ['Avalia\ufffd\ufffdo capilar','Avaliação capilar'],
+  ['Corte e finaliza\ufffd\ufffdo','Corte e finalização'],
+  ['Colora\ufffd\ufffdo','Coloração'],
+  ['Conclu\ufffddo','Concluído']
+ ]);
+ for(const item of [...state.services,...state.cards,...state.appointments]){
+  for(const field of ['title','category','description','status']){
+   if(repairedLabels.has(item[field]))item[field]=repairedLabels.get(item[field]);
+  }
+ }
  for(const c of state.cards)c.minutes??=suggestedMinutes[c.id]??state.services.find(v=>v.id===c.service)?.minutes??60;
  for(const item of [...state.services,...state.cards]){
   item.price??=amounts[item.id]??0;
@@ -29,7 +44,7 @@ function offering(s,id){
  }
  return s.services.find(x=>x.id===id);
 }
-const seed={zone:'America/Sao_Paulo',open:'09:00',close:'18:00',days:'1,2,3,4,5,6',services:[{id:'avaliacao',title:'Avalia��o capilar',minutes:30},{id:'corte',title:'Corte e finaliza��o',minutes:60},{id:'cor',title:'Colora��o',minutes:120}],photos:[],cards:defaults,appointments:[]};
+const seed={zone:'America/Sao_Paulo',open:'09:00',close:'18:00',days:'1,2,3,4,5,6',services:[{id:'avaliacao',title:'Avaliação capilar',minutes:30},{id:'corte',title:'Corte e finalização',minutes:60},{id:'cor',title:'Coloração',minutes:120}],photos:[],cards:defaults,appointments:[]};
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const clock=v=>/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const minute=v=>Number(v.slice(0,2))*60+Number(v.slice(3));
@@ -70,13 +85,13 @@ async function owner(req,env){
  const [payload,mac]=value.split('.');
  return Boolean(env.SESSION_SECRET&&env.ADMIN_PASSWORD&&mac&&/^\d+-[a-f0-9]{48}$/.test(payload)&&Number(payload.split('-')[0])>Date.now()&&same(mac,await signature(env.SESSION_SECRET,payload)));
 }
-const loginPage=`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Painel Hair Rafa</title><style>body{background:#f7f2eb;color:#32242c;font:16px system-ui;display:grid;min-height:90vh;place-items:center}main{width:min(80vw,340px);padding:32px;background:#fffaf5}label,input,button{display:block;width:100%;margin-top:12px;box-sizing:border-box}input,button{padding:10px;font:inherit}button{background:#5e344e;color:white;border:0}main{border-radius:28px;box-shadow:0 12px 48px #68465d18;background:#fffaf6ed}body{background:linear-gradient(130deg,#efdedf,#f8f2ed,#e4ebe1)}input,button{border-radius:16px;min-height:44px}input{border:1px solid #d5c7d0}h1{font-family:'Avenir Next','Segoe UI',sans-serif;font-weight:500;letter-spacing:-.03em}</style><main><h1>Painel Hair Rafa</h1><form action="/login" method="post"><label>Usu�rio<input name="user" autocomplete="username" required></label><label>Senha<input name="password" type="password" autocomplete="current-password" required></label><button>Entrar</button></form><p><a href="/">Voltar ao site</a></p></main></html>`;
+const loginPage=`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Painel Hair Rafa</title><style>body{background:#f7f2eb;color:#32242c;font:16px system-ui;display:grid;min-height:90vh;place-items:center}main{width:min(80vw,340px);padding:32px;background:#fffaf5}label,input,button{display:block;width:100%;margin-top:12px;box-sizing:border-box}input,button{padding:10px;font:inherit}button{background:#5e344e;color:white;border:0}main{border-radius:28px;box-shadow:0 12px 48px #68465d18;background:#fffaf6ed}body{background:linear-gradient(130deg,#efdedf,#f8f2ed,#e4ebe1)}input,button{border-radius:16px;min-height:44px}input{border:1px solid #d5c7d0}h1{font-family:'Avenir Next','Segoe UI',sans-serif;font-weight:500;letter-spacing:-.03em}</style><main><h1>Painel Hair Rafa</h1><form action="/login" method="post"><label>Usuário<input name="user" autocomplete="username" required></label><label>Senha<input name="password" type="password" autocomplete="current-password" required></label><button>Entrar</button></form><p><a href="/">Voltar ao site</a></p></main></html>`;
 function mutate(s,p,admin){
  if(p.action==='book'||p.action==='move'){
   const current=p.action==='move'?s.appointments.find(a=>a.id===p.id&&a.status==='Confirmado'):null;
-  if(p.action==='move'&&!current)fail('Agendamento indispon�vel.');
+  if(p.action==='move'&&!current)fail('Agendamento indisponível.');
   const svc=current||offering(s,p.service);
-  if(!svc||!options(s,p.day,svc.id,current?.id).includes(p.time))fail('Esse hor�rio n�o est� dispon�vel. Escolha outro.');
+  if(!svc||!options(s,p.day,svc.id,current?.id).includes(p.time))fail('Esse horário não está disponível. Escolha outro.');
   if(current){Object.assign(current,{day:p.day,time:p.time,minutes:svc.minutes});return current}
   if(!clean(p.name,100)||!clean(p.contact,160))fail('Informe seu nome e contato.');
   const a={id:crypto.randomUUID(),day:p.day,time:p.time,zone:s.zone,price:svc.price,category:svc.category,minutes:svc.minutes,service:svc.id,title:svc.title,name:p.name.trim(),contact:p.contact.trim(),status:'Confirmado'};
@@ -84,36 +99,36 @@ function mutate(s,p,admin){
  }
  if(!admin)fail('Acesso restrito.');
  if(p.action==='expense'){
-  if(!date(p.day)||!clean(p.title,100)||!validPrice(p.amount)||!p.amount)fail('Confira a data, a descri��o e o valor da despesa.');
+  if(!date(p.day)||!clean(p.title,100)||!validPrice(p.amount)||!p.amount)fail('Confira a data, a descrição e o valor da despesa.');
   s.expenses.push({id:crypto.randomUUID(),day:p.day,title:p.title,amount:p.amount});return;
  }
  if(p.action==='remove-expense'){s.expenses=s.expenses.filter(x=>x.id!==p.id);return}
  if(p.action==='ig-posts'){
   const urls=String(p.urls||'').trim().split(/\s+/).filter(Boolean);
-  if(urls.length>12||urls.some(u=>!/^https:\/\/(?:www\.)?instagram\.com\/(?:hairrafa\/)?(?:p|reel)\/[A-Za-z0-9_-]+\/?(?:\?[^#]*)?$/.test(u)))fail('Cole at� 12 links de publica��es do Instagram.');
+  if(urls.length>12||urls.some(u=>!/^https:\/\/(?:www\.)?instagram\.com\/(?:hairrafa\/)?(?:p|reel)\/[A-Za-z0-9_-]+\/?(?:\?[^#]*)?$/.test(u)))fail('Cole até 12 links de publicações do Instagram.');
   s.instagramPosts=[...new Set(urls.map(u=>'https://www.instagram.com'+new URL(u).pathname.replace('/hairrafa/','/').replace(/\/?$/,'/')))];return;
  }
  if(p.action==='block'){
-  if(!date(p.day)||!clock(p.time)||!Number.isInteger(p.minutes)||p.minutes<15||p.minutes>720||minute(p.time)+p.minutes>1440)fail('Confira a data, o hor�rio e a dura��o.');
-  if(s.appointments.some(a=>a.day===p.day&&a.status!=='Cancelado'&&minute(a.time)<minute(p.time)+p.minutes&&minute(p.time)<minute(a.time)+a.minutes))fail('J� existe um compromisso nesse intervalo.');
+  if(!date(p.day)||!clock(p.time)||!Number.isInteger(p.minutes)||p.minutes<15||p.minutes>720||minute(p.time)+p.minutes>1440)fail('Confira a data, o horário e a duração.');
+  if(s.appointments.some(a=>a.day===p.day&&a.status!=='Cancelado'&&minute(a.time)<minute(p.time)+p.minutes&&minute(p.time)<minute(a.time)+a.minutes))fail('Já existe um compromisso nesse intervalo.');
   s.appointments.push({id:crypto.randomUUID(),day:p.day,time:p.time,minutes:p.minutes,title:'Bloqueio',status:'Bloqueado'});return;
  }
  if(p.action==='status'){
   const a=s.appointments.find(a=>a.id===p.id);
-  if(!a||!['Cancelado','Conclu�do','Falta'].includes(p.status))fail('Altera��o inv�lida.');
+  if(!a||!['Cancelado','Concluído','Falta'].includes(p.status))fail('Alteração inválida.');
   a.status=p.status;return;
  }
  if(p.action==='settings'){
-  try{local(p.zone)}catch{fail('Informe um fuso hor�rio v�lido.')}
+  try{local(p.zone)}catch{fail('Informe um fuso horário válido.')}
   if(!clock(p.open)||!clock(p.close)||p.open>=p.close||!(/^[0-6](,[0-6])*$/).test(p.days))fail('Confira o expediente e os dias de atendimento.');
   if(p.zone!==s.zone&&s.appointments.some(a=>a.status==='Confirmado'))fail('Cancele ou conclua as reservas existentes antes de mudar o fuso.');
   Object.assign(s,{zone:p.zone,open:p.open,close:p.close,days:p.days});return;
  }
  if(p.action==='service'){
-  if(!clean(p.title,100)||!Number.isInteger(p.minutes)||p.minutes<15||p.minutes>480)fail('Confira o nome e a dura��o.');
+  if(!clean(p.title,100)||!Number.isInteger(p.minutes)||p.minutes<15||p.minutes>480)fail('Confira o nome e a duração.');
   const existing=s.services.find(x=>x.id===p.id);
   const price=p.price??existing?.price??0, category=p.category??existing?.category??p.title;
-  if(!validPrice(price)||!clean(category,60))fail('Confira o pre�o e a categoria.');
+  if(!validPrice(price)||!clean(category,60))fail('Confira o preço e a categoria.');
   if(existing)Object.assign(existing,{title:p.title,minutes:p.minutes,price,category});
   else s.services.push({id:crypto.randomUUID(),title:p.title,minutes:p.minutes,price,category});return;
  }
@@ -121,16 +136,16 @@ function mutate(s,p,admin){
   s.cards=s.cards.filter(c=>c.id!==p.id);return;
  }
  if(p.action==='card'){
-  if(!clean(p.title,100)||!clean(p.category,60)||!clean(p.description,400))fail('Preencha o nome, a categoria e a descri��o.');
-  if(p.service&&!s.services.some(x=>x.id===p.service))fail('Servi�o inv�lido.');
+  if(!clean(p.title,100)||!clean(p.category,60)||!clean(p.description,400))fail('Preencha o nome, a categoria e a descrição.');
+  if(p.service&&!s.services.some(x=>x.id===p.service))fail('Serviço inválido.');
   const existing=s.cards.find(x=>x.id===p.id);
-  if(p.id&&!existing)fail('Card indispon�vel.');
+  if(p.id&&!existing)fail('Card indisponível.');
   const image=p.removeImage?'':(p.image??existing?.image??'');
   if(image&&(!/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(image)||image.length>150000))fail('A foto excede o tamanho permitido.');
   const minutes=p.minutes??existing?.minutes??60;
-  if(!Number.isInteger(minutes)||minutes<5||minutes>480)fail('Escolha uma dura��o de 5 a 480 minutos.');
+  if(!Number.isInteger(minutes)||minutes<5||minutes>480)fail('Escolha uma duração de 5 a 480 minutos.');
   const price=p.price??existing?.price??0;
-  if(!validPrice(price))fail('Pre�o inv�lido.');
+  if(!validPrice(price))fail('Preço inválido.');
   const values={price,minutes,title:p.title.trim(),category:p.category.trim(),description:p.description.trim(),service:p.service,image,alt:p.alt||'',published:p.published===true};
   if(existing)Object.assign(existing,values);else s.cards.push({id:crypto.randomUUID(),...values});
   return;
@@ -141,13 +156,13 @@ function mutate(s,p,admin){
  }
  if(p.action==='photo-edit'){
   const i=s.photos.findIndex(x=>x.id===p.id);
-  if(i<0)fail('Foto indispon�vel.');
+  if(i<0)fail('Foto indisponível.');
   if(p.change==='toggle')s.photos[i].published=!s.photos[i].published;
   if(p.change==='first')s.photos.unshift(...s.photos.splice(i,1));
   if(p.change==='delete')s.photos.splice(i,1);
   return;
  }
- fail('Opera��o inv�lida.');
+ fail('Operação inválida.');
 }
 let feedCache;
 async function instagramFeed(env){
@@ -159,7 +174,7 @@ async function instagramFeed(env){
   url.searchParams.set('fields','media_type,media_url,permalink,caption,timestamp,username,children{media_type,media_url}');
   url.searchParams.set('limit','50');
   const response=await fetch(url,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(8000)});
-  if(!response.ok)throw Error('Feed indispon�vel');
+  if(!response.ok)throw Error('Feed indisponível');
   const {data}=await response.json();
   const photos=[];
   for(const post of data.sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp))){
@@ -178,10 +193,10 @@ export default {async fetch(req,env){
  const admin=await owner(req,env);
  const cookieFlags='; Path=/; HttpOnly; SameSite=Strict'+(url.protocol==='https:'?'; Secure':'');
  if(path==='/login'&&req.method==='POST'){
-  if(req.headers.get('origin')!==url.origin)return json({error:'Origem inv�lida.'},403);
+  if(req.headers.get('origin')!==url.origin)return json({error:'Origem inválida.'},403);
   const fields=await req.formData();
   if(!env.ADMIN_PASSWORD||!env.SESSION_SECRET||fields.get('user')!==(env.ADMIN_USER||'admin')||!same(String(fields.get('password')||''),env.ADMIN_PASSWORD)){
-   return new Response(loginPage.replace('<form','<p role="alert">Usu�rio ou senha incorretos.</p><form'),{status:401,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});
+   return new Response(loginPage.replace('<form','<p role="alert">Usuário ou senha incorretos.</p><form'),{status:401,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});
   }
   const payload=(Date.now()+28800000)+'-'+token();
   return new Response(null,{status:303,headers:{Location:'/admin','Set-Cookie':'hair_admin='+payload+'.'+await signature(env.SESSION_SECRET,payload)+cookieFlags+'; Max-Age=28800'}});
@@ -196,8 +211,8 @@ export default {async fetch(req,env){
   if(path==='/app.js')return new Response(script,{headers:{'Content-Type':'text/javascript; charset=utf-8'}});
   if(path==='/capa.jpg'&&cover)return new Response(Uint8Array.from(atob(cover),x=>x.charCodeAt(0)),{headers:{'Content-Type':cover.startsWith('iVBOR')?'image/png':'image/jpeg','Cache-Control':'public,max-age=3600'}});
  }
- if(path!=='/api')return json({error:'P�gina indispon�vel.'},404);
- if(req.method==='POST'&&req.headers.get('origin')!==url.origin)return json({error:'Origem inv�lida.'},403);
+ if(path!=='/api')return json({error:'Página indisponível.'},404);
+ if(req.method==='POST'&&req.headers.get('origin')!==url.origin)return json({error:'Origem inválida.'},403);
  const privateView=url.searchParams.has('admin');
  if(privateView&&!admin)return json({error:'Acesso restrito.'},403);
  try{
@@ -208,7 +223,7 @@ export default {async fetch(req,env){
    if(url.searchParams.has('day'))return json(options(s,url.searchParams.get('day'),url.searchParams.get('service')));
    return json({instagramPosts:s.instagramPosts,zone:s.zone,today:local(s.zone).day,services:s.services,cards:s.cards.filter(c=>c.published),photos:s.photos.filter(x=>x.published)});
   }
-  if(req.method!=='POST')return json({error:'M�todo inv�lido.'},405);
+  if(req.method!=='POST')return json({error:'Método inválido.'},405);
   const raw=await req.text();if(raw.length>280000)return json({error:'Arquivo muito grande.'},413);
   const p=JSON.parse(raw);
   if(p.action!=='book'&&!admin)return json({error:'Acesso restrito.'},403);
@@ -220,7 +235,7 @@ export default {async fetch(req,env){
    if((await write.run()).meta.changes)return json({ok:true,result});
   }
   return json({error:'A agenda mudou. Tente novamente.'},409);
- }catch(e){console.error(e.message);return json({error:'Servi�o temporariamente indispon�vel.'},503)}
+ }catch(e){console.error(e.message);return json({error:'Serviço temporariamente indisponível.'},503)}
 }};
 
 
