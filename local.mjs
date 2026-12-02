@@ -4,7 +4,6 @@ import {readFileSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
 import {Readable} from 'node:stream';
 import {spawn} from 'node:child_process';
-import './build.mjs';
 
 async function start(){
   const {default:worker}=await import('./dist/server/index.js');
