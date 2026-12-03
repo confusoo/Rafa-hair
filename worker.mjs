@@ -396,6 +396,7 @@ async function mpSync(env,force){
   s.mercadopago={...s.mercadopago,syncError:error,...(error?{}:{lastSync:Date.now()})};
   return {state:s,result:{synced:!error,added,error}};
  });
+ if(!error)console.log('Mercado Pago: sincronizado ('+found.length+' recebimento(s) lido(s), '+(result.added||0)+' novo(s)).');
  if(error&&force)fail(error);
  return result;
 }
@@ -406,7 +407,9 @@ async function mpConnect(env,value){
   return {connected:false};
  }
  if(!/^APP_USR-[A-Za-z0-9-]{20,250}$/.test(tokenValue))fail('Cole o Access Token de produção completo (começa com APP_USR-).');
- const user=await mpGet(tokenValue,'/users/me');
+ let user;
+ try{user=await mpGet(tokenValue,'/users/me')}catch(e){console.error('Mercado Pago: conexão recusada ('+e.message+').');throw e}
+ console.log('Mercado Pago: conta conectada ('+String(user.nickname||user.id||'').slice(0,40)+').');
  await env.store.update(raw=>{const s=loadState(raw);s.mercadopago={token:tokenValue,user:String(user.nickname||user.email||user.id||'').slice(0,80),connectedAt:Date.now(),lastSync:0,syncError:''};return {state:s}});
  mpTried=0;
  return {connected:true,...await mpSync(env,true)};
