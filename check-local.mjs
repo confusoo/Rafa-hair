@@ -18,7 +18,7 @@ const read=async path=>(await request(path)).json();
 assert.equal((await read('/api')).cards.length,6);
 assert.equal((await request('/api',{action:'card-delete',id:'pixie'},false)).status,403);
 assert.equal((await request('/api',{action:'photo',title:'Foto',alt:'Corte',image:'data:image/jpeg;base64,AAAA',published:true})).status,200);
-const [photo]=(await read('/api')).photos;
+const photo=(await read('/api')).photos.find(x=>x.title==='Foto');
 assert.match(photo.image,/^\/img\/[a-f0-9-]{36}$/);
 const served=await request(photo.image);
 assert.equal(served.headers.get('content-type'),'image/jpeg');
@@ -32,7 +32,7 @@ assert.equal((await request('/api',{action:'photo-edit',id:second.id,change:'del
 assert.equal((await request(second.image)).status,404);
 assert.equal((await request(photo.image)).status,200);
 assert.equal((await request('/img/00000000-0000-0000-0000-000000000000')).status,404);
-assert.equal((await read('/api')).photos.length,1);
+assert.equal((await read('/api')).photos.length,7);
 const card={action:'card',title:'Novo',category:'Médios',description:'Descrição',service:'corte',published:true,image:'data:image/jpeg;base64,AAAA'};
 assert.equal((await request('/api',card)).status,200);
 const created=(await read('/api')).cards.find(c=>c.title==='Novo');
@@ -111,15 +111,47 @@ assert.deepEqual((await read('/api')).instagramPosts,['https://www.instagram.com
 assert.equal((await request('/catalog/pixie.jpg')).status,200);
 // Price table: ten services in the table's order, "a partir de" where the table says so; panel edits persist.
 {
- const {services,portfolio}=await read('/api');
+ const {services,photos}=await read('/api');
  assert.deepEqual(services.map(v=>v.title),['Mechas','Progressiva','Definitiva','Botox','Escova','Coloração','Tratamento','Corte feminino','Corte masculino','Pé e mão']);
  assert.deepEqual(services.map(v=>v.price),[30000,25000,25000,20000,5000,20000,14999,8500,2500,7000]);
  assert.deepEqual(services.filter(v=>v.fromPrice).length,7);
- assert(portfolio.length>=6&&portfolio.every(u=>/^\/catalog\/trabalho-\d+\.jpg$/.test(u)));
+ // The salon's portfolio became regular gallery photos, managed in the panel.
+ const seeded=photos.filter(x=>x.id.startsWith('portfolio-'));
+ assert(seeded.length>=6&&seeded.every(x=>/^\/catalog\/trabalho-\d+\.jpg$/.test(x.image)));
+ assert.equal((await request('/api',{action:'photo-edit',id:'portfolio-2',change:'toggle'})).status,200);
+ assert(!(await read('/api')).photos.some(x=>x.id==='portfolio-2'));
+ assert.equal((await request('/api',{action:'photo-edit',id:'portfolio-2',change:'toggle'})).status,200);
  const png=await request('/catalog/logo.png');assert.equal(png.headers.get('content-type'),'image/png');
  assert.equal((await request('/api',{action:'service',id:'escova',title:'Escova',minutes:60,price:6000,category:'Escova',fromPrice:false})).status,200);
  const escova=(await read('/api')).services.find(v=>v.id==='escova');
  assert.deepEqual([escova.price,escova.fromPrice],[6000,false]);
+ // Order and removal of services.
+ assert.equal((await request('/api',{action:'service-edit',id:'escova',change:'up'})).status,200);
+ assert.equal((await read('/api')).services[3].id,'escova');
+ assert.equal((await request('/api',{action:'service',title:'Hidratação',minutes:60,price:9000,category:'Tratamento',fromPrice:true})).status,200);
+ const hid=(await read('/api')).services.find(v=>v.title==='Hidratação');
+ assert.equal((await request('/api',{action:'service-edit',id:hid.id,change:'delete'})).status,200);
+ assert(!(await read('/api')).services.some(v=>v.id===hid.id));
+}
+// Site texts and photos: edited in the panel, rendered into the home page by the server.
+{
+ let page=await(await request('/',null,false)).text();
+ assert.match(page,/data-c="heroTitle">Beleza e autoestima</);
+ assert.equal((await request('/api',{action:'content',heroTitle:'Novo <título>',aboutText:'Texto novo',heroImage:'data:image/jpeg;base64,AAAA'},false)).status,403);
+ assert.equal((await request('/api',{action:'content',heroTitle:'Novo <título>',aboutText:'Texto novo',heroImage:'data:image/jpeg;base64,AAAA'})).status,200);
+ const {content}=await read('/api');
+ assert.equal(content.heroTitle,'Novo <título>');assert.match(content.heroImage,/^\/img\/[a-f0-9-]{36}$/);
+ assert.equal(content.aboutImage,'/catalog/rafa.jpg');
+ page=await(await request('/',null,false)).text();
+ assert.match(page,/data-c="heroTitle">Novo &lt;título&gt;</);
+ assert.match(page,/data-c="aboutText">Texto novo</);
+ assert(page.includes('data-c="heroImage" src="'+content.heroImage+'"'));
+ assert.equal((await request(content.heroImage)).status,200);
+ assert.equal((await request('/api',{action:'content',heroTitle:''})).status,409);
+ assert.equal((await request('/api',{action:'content',heroImage:''})).status,200);
+ const reset=(await read('/api')).content;
+ assert.equal(reset.heroImage,'/capa.jpg');
+ assert.equal((await request(content.heroImage)).status,404);
 }
 console.log('Preços históricos, privacidade financeira, despesas e links do Instagram validados.');
 

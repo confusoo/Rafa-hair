@@ -14,6 +14,14 @@ const validPrice=v=>Number.isSafeInteger(v)&&v>=0&&v<=99999999;
 const PRICE_TABLE=[['mechas','Mechas',30000,240,true],['progressiva','Progressiva',25000,180,true],['definitiva','Definitiva',25000,180,true],['botox','Botox',20000,120,true],['escova','Escova',5000,60,true],['cor','Coloração',20000,120,true],['tratamento','Tratamento',14999,60,true],['corte','Corte feminino',8500,60,false],['corte-masculino','Corte masculino',2500,30,false],['pe-mao','Pé e mão',7000,90,false]]
  .map(([id,title,price,minutes,fromPrice])=>({id,title,price,minutes,category:title,fromPrice}));
 const PRICING_VERSION='2026-12';
+// Texts and photos of the public page, edited in the panel (Site tab). Keys match the data-c marks in index.html.
+export const CONTENT={heroTitle:'Beleza e autoestima',heroAccent:'em todas as fases.',heroText:'Mechas, coloração, progressiva, tratamentos e cortes com a Rafa. Escolha o serviço e reserve seu horário em poucos toques.',heroImage:'/capa.jpg',cutsLede:'Toque num corte para agendar.',priceNote:'Nos serviços “a partir de”, o valor final depende do comprimento e do volume do cabelo.',aboutEyebrow:'Quem cuida de você',aboutTitle:'Prazer,',aboutAccent:'Rafa.',aboutText:'Cada atendimento começa com uma conversa: o seu cabelo, a sua rotina e o resultado que você quer. Do corte à cor, tudo é feito com calma e cuidado, do início ao fim.',aboutQuote:'Beleza e autoestima em todas as fases!',aboutImage:'/catalog/rafa.jpg'};
+const CONTENT_LIMITS={heroTitle:60,heroAccent:60,heroText:300,cutsLede:160,priceNote:240,aboutEyebrow:60,aboutTitle:40,aboutAccent:40,aboutText:700,aboutQuote:120};
+const escapeHtml=v=>String(v).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+function renderPage(content){
+ return html.replace(/(<(\w+)\b[^>]*\bdata-c="(\w+)"[^>]*>)([^<]*)(<\/\2>)/g,(all,open,tag,key,text,close)=>key in CONTENT_LIMITS&&content[key]!==undefined?open+escapeHtml(content[key])+close:all)
+  .replace(/(<img\b[^>]*\bdata-c="(\w+)"[^>]*\bsrc=")([^"]*)(")/g,(all,start,key,src,end)=>content[key]?start+escapeHtml(content[key])+end:all);
+}
 // Photos of the salon's work shipped with the site (catalog/trabalho-N.jpg).
 const portfolio=Object.keys(catalog).filter(k=>/^trabalho-\d+\.jpg$/.test(k)).sort((a,b)=>parseInt(a.slice(9))-parseInt(b.slice(9))).map(k=>'/catalog/'+k);
 // Fills defaults and repairs older data. `raw` comes from the store ({} on a new database).
@@ -33,6 +41,13 @@ function loadState(raw){
   for(const field of ['title','category','description','status']){
    if(repairedLabels.has(item[field]))item[field]=repairedLabels.get(item[field]);
   }
+ }
+ state.content={...CONTENT,...(state.content||{})};
+ // The salon's portfolio photos become regular gallery photos once (stable ids), so the panel can manage them.
+ if(!state.portfolioSeeded){
+  const have=new Set(state.photos.map(x=>x.id));
+  portfolio.forEach((src,i)=>{if(!have.has('portfolio-'+(i+1)))state.photos.push({id:'portfolio-'+(i+1),title:'Trabalho '+(i+1),alt:'Trabalho da Rafa Hair '+(i+1),service:'',image:src,published:true})});
+  state.portfolioSeeded=true;
  }
  // Applies the price table once; later edits in the panel are kept.
  if(state.pricing!==PRICING_VERSION){
@@ -259,6 +274,17 @@ function mutate(s,p,admin){
   if(existing)Object.assign(existing,{title:p.title,minutes:p.minutes,price,category,fromPrice});
   else s.services.push({id:crypto.randomUUID(),title:p.title,minutes:p.minutes,price,category,fromPrice});return;
  }
+ if(p.action==='service-edit'){
+  const i=s.services.findIndex(x=>x.id===p.id);
+  if(i<0)fail('Serviço indisponível.');
+  if(p.change==='up'&&i>0)s.services.splice(i-1,0,...s.services.splice(i,1));
+  if(p.change==='down'&&i<s.services.length-1)s.services.splice(i+1,0,...s.services.splice(i,1));
+  if(p.change==='delete'){
+   if(s.appointments.some(a=>a.service===p.id&&['Confirmado','Pendente'].includes(a.status)))fail('Há agendamentos ativos com este serviço. Conclua ou cancele antes de remover.');
+   s.services.splice(i,1);for(const c of s.cards)if(c.service===p.id)c.service='';for(const x of s.photos)if(x.service===p.id)x.service='';
+  }
+  return;
+ }
  if(p.action==='card-delete'){
   s.cards=s.cards.filter(c=>c.id!==p.id);return;
  }
@@ -280,6 +306,22 @@ function mutate(s,p,admin){
  if(p.action==='photo'){
   if(!clean(p.title,100)||!clean(p.alt,160)||!/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(p.image)||p.image.length>150000)fail('Confira os dados e o tamanho da foto.');
   s.photos.push({id:crypto.randomUUID(),title:p.title,alt:p.alt,service:p.service,image:p.image,published:p.published===true});return;
+ }
+ if(p.action==='content'){
+  const next={...s.content};
+  for(const [key,max] of Object.entries(CONTENT_LIMITS))if(key in p){
+   const value=typeof p[key]==='string'?p[key].trim():'';
+   if(!value||value.length>max)fail('Confira o texto “'+key+'” (até '+max+' caracteres).');
+   next[key]=value;
+  }
+  for(const key of ['heroImage','aboutImage'])if(key in p){
+   const value=p[key];
+   if(value==='')next[key]=CONTENT[key];
+   else if(value===s.content[key])continue;
+   else if(typeof value==='string'&&/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(value)&&value.length<=700000)next[key]=value;
+   else fail('A foto excede o tamanho permitido.');
+  }
+  s.content=next;return;
  }
  if(p.action==='photo-edit'){
   const i=s.photos.findIndex(x=>x.id===p.id);
@@ -472,7 +514,11 @@ export default {async fetch(req,env){
  }
  if(req.method==='GET'){
   if(path==='/admin'&&!admin)return new Response(loginPage,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});
-  if(path==='/'||path==='/admin')return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8'}});
+  if(path==='/'||path==='/admin'){
+   let page=html;
+   try{page=renderPage(loadState(await env.store.read()).content)}catch(error){console.error('Página inicial sem conteúdo personalizado:',error)}
+   return new Response(page,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache'}});
+  }
   if(path.startsWith('/catalog/')&&Object.hasOwn(catalog,path.slice(9)))return new Response(Uint8Array.from(atob(catalog[path.slice(9)]),c=>c.charCodeAt(0)),{headers:{'Content-Type':path.endsWith('.png')?'image/png':'image/jpeg','Cache-Control':'public,max-age=86400'}});
   if(/^\/img\/[a-f0-9-]{36}$/.test(path)){
    const image=await env.store.image(path.slice(5)).catch(()=>null);
@@ -493,10 +539,10 @@ export default {async fetch(req,env){
    if(url.searchParams.has('month'))return json(availability(s,url.searchParams.get('month'),url.searchParams.get('service')));
    if(url.searchParams.has('day'))return json(options(s,url.searchParams.get('day'),url.searchParams.get('service')));
    const today=local(s.zone).day;
-   return json({instagramPosts:s.instagramPosts,zone:s.zone,today,lastDay:lastDay(today),whatsapp:s.whatsapp||'',holdMinutes:HOLD_MINUTES,turnstileSiteKey:env.TURNSTILE_SECRET&&env.TURNSTILE_SITE_KEY||'',services:s.services,cards:s.cards.filter(c=>c.published),photos:s.photos.filter(x=>x.published),portfolio});
+   return json({instagramPosts:s.instagramPosts,zone:s.zone,today,lastDay:lastDay(today),whatsapp:s.whatsapp||'',holdMinutes:HOLD_MINUTES,turnstileSiteKey:env.TURNSTILE_SECRET&&env.TURNSTILE_SITE_KEY||'',services:s.services,cards:s.cards.filter(c=>c.published),photos:s.photos.filter(x=>x.published),content:s.content});
   }
   if(req.method!=='POST')return json({error:'Método inválido.'},405);
-  const raw=await req.text();if(raw.length>280000)return json({error:'Arquivo muito grande.'},413);
+  const raw=await req.text();if(raw.length>900000)return json({error:'Arquivo muito grande.'},413);
   const p=JSON.parse(raw);
   if(p.action!=='book'&&!admin)return json({error:'Acesso restrito.'},403);
   if(p.action==='mp-token')return json({ok:true,result:await mpConnect(env,p.token)});

@@ -102,6 +102,38 @@ function bind(form,fn){
  form.onsubmit=async e=>{e.preventDefault();const submit=q('button',form);submit.disabled=true;
  try{await fn(Object.fromEntries(new FormData(form)))}catch(error){status(error.message,form)}finally{submit.disabled=false}};
 }
+const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Smooth horizontal glide for carousels: own easing so it also animates where the browser jumps.
+function glide(track,left){
+ left=Math.max(0,Math.min(left,track.scrollWidth-track.clientWidth));
+ cancelAnimationFrame(track._glide);
+ const from=track.scrollLeft,distance=left-from,duration=reduced()?260:620,start=performance.now();
+ if(Math.abs(distance)<1)return;
+ track.style.scrollSnapType='none';track.style.scrollBehavior='auto';
+ const ease=t=>1-Math.pow(1-t,4);
+ const step=now=>{const t=Math.min(1,(now-start)/duration);track.scrollLeft=from+distance*ease(t);
+  if(t<1)track._glide=requestAnimationFrame(step);else{track.style.scrollSnapType='';track.style.scrollBehavior=''}};
+ track._glide=requestAnimationFrame(step);
+}
+// Opens a photo in the viewer; it grows out of the tapped thumbnail and shrinks back into it on close.
+let photoSource=null;
+function morph(update){
+ if(!document.startViewTransition||reduced()){update();return}
+ document.startViewTransition(update);
+}
+function openPhoto(thumb,build){
+ const dialog=id('detail');photoSource=thumb;
+ const content=build();
+ thumb.style.viewTransitionName='photo';
+ morph(()=>{thumb.style.viewTransitionName='';content[0].style.viewTransitionName='photo';id('detailbody').replaceChildren(...content);dialog.classList.add('photo-view');dialog.showModal()});
+}
+function closePhoto(){
+ const dialog=id('detail'),big=q('#detailbody img'),thumb=photoSource;photoSource=null;
+ if(!thumb||!big||!document.startViewTransition||reduced()){dialog.close();return}
+ big.style.viewTransitionName='photo';
+ const t=document.startViewTransition(()=>{big.style.viewTransitionName='';dialog.close();thumb.style.viewTransitionName='photo'});
+ t.finished.finally(()=>{thumb.style.viewTransitionName=''});
+}
 function photoCard(photo){const c=element('article',null,'card'), image=element('img');image.src=photo.image;image.alt=photo.alt;image.loading='lazy';c.append(image,element('h3',photo.title));return c}
 const money=cents=>(cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const priceLabel=svc=>(svc.fromPrice?'a partir de ':'')+money(svc.price);
@@ -458,8 +490,7 @@ function syncCutCarousel(){
  const at=stops.reduce((best,offset,i)=>Math.abs(offset-track.scrollLeft)<Math.abs(stops[best]-track.scrollLeft)?i:best,0);
  const position=(at+1)+' / '+stops.length;
  if(id('cut-position').textContent!==position)id('cut-position').textContent=position;
- const motion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth';
- const goTo=i=>track.scrollTo({left:stops[i],behavior:motion()});
+ const goTo=i=>glide(track,stops[i]);
  const dots=id('cut-dots');
  if(dots.children.length!==stops.length)dots.replaceChildren(...stops.map((_,i)=>{const b=element('button');b.type='button';b.setAttribute('aria-label','Ir para o grupo '+(i+1)+' de '+stops.length);return b}));
  [...dots.children].forEach((b,i)=>{b.setAttribute('aria-current',String(i===at));b.onclick=()=>goTo(i)});
@@ -473,7 +504,7 @@ function publicView(s){
  function show(category){
   id('cuts').replaceChildren(...s.cards.filter(c=>!category||c.category===category).map(c=>{
    const tile=element('article',null,'card cut');
-   if(c.image||c.sample){const img=element('img');img.src=c.image||c.sample;img.alt=c.image?(c.alt||c.title):'Corte '+c.title;img.loading='lazy';tile.append(img)}
+   if(c.image||c.sample){const img=element('img');img.src=c.image||c.sample;img.alt=c.image?(c.alt||c.title):'Corte '+c.title;img.loading='lazy';img.className='zoomable';img.tabIndex=0;img.setAttribute('role','button');img.onclick=()=>openPhoto(img,()=>{const big=element('img');big.src=img.src;big.alt=img.alt;return [big,element('h3',c.title)]});img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();img.onclick()}};tile.append(img)}
    tile.append(element('span',c.category+' · '+c.minutes+' min · '+money(c.price),'cut-category'),element('h3',c.title),element('p',c.description));
    if(c.service){const row=element('div',null,'row');row.append(button('Agendar este corte',()=>choose('cut:'+c.id)));tile.append(row)}
    return tile;
@@ -498,17 +529,14 @@ function publicView(s){
   value.append(element('strong',money(svc.price)));
   const book=element('button','Agendar','price-book');book.type='button';book.setAttribute('aria-label','Agendar '+svc.title);book.onclick=()=>choose(svc.id);
   row.append(name,dots,value,book);return row}));
- const portfolio=s.portfolio||[];
- id('trabalhos').hidden=!s.photos.length&&!portfolio.length;
+ id('trabalhos').hidden=!s.photos.length;
  if(id('trabalhos').hidden){const more=q('.hero .btn.alt');more.href='#cortes';more.textContent='Ver cortes';q('a[href="/#trabalhos"]').hidden=true}
- id('gallery').replaceChildren(...(s.photos.length?s.photos.map(photo=>{
- const c=photoCard(photo);c.append(button('Ver trabalho',()=>{
- const detail=photoCard(photo);
- if(photo.service)detail.append(button('Agendar este serviço',()=>{id('detail').close();choose(photo.service)}));
- id('detailbody').replaceChildren(detail);id('detail').showModal();
- }));return c}):[]),...portfolio.map((src,i)=>{
-  const c=element('article',null,'card work'),img=element('img');img.src=src;img.alt='Trabalho da Rafa Hair '+(i+1);img.loading='lazy';
-  c.append(img);c.onclick=()=>{const big=element('img');big.src=src;big.alt=img.alt;id('detailbody').replaceChildren(big);id('detail').showModal()};
+ id('gallery').replaceChildren(...s.photos.map(photo=>{
+  const c=element('article',null,'card work'),img=element('img');img.src=photo.image;img.alt=photo.alt||photo.title;img.loading='lazy';c.append(img);
+  c.onclick=()=>openPhoto(img,()=>{
+   const big=element('img');big.src=photo.image;big.alt=img.alt;const items=[big];
+   if(photo.service&&s.services.some(v=>v.id===photo.service)){const row=element('div',null,'row');row.append(button('Agendar este serviço',()=>{closePhoto();choose(photo.service)}));items.push(row)}
+   return items});
   c.tabIndex=0;c.setAttribute('role','button');c.setAttribute('aria-label','Ampliar '+img.alt);c.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();c.onclick()}};
   return c}));
  updateSummary();revealIn('#services .price-row,#gallery .card');
@@ -516,7 +544,7 @@ function publicView(s){
 // Sections ease in as they reach the screen; skipped entirely when the visitor prefers less motion.
 // Position-based so nothing stays hidden after fast scrolls or jumps to #agendar: anything that has
 // reached the lower part of the screen, or is already above it, is shown.
-const revealer=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+const revealer=true;
 let revealPending=false;
 function revealVisible(){
  revealPending=false;
@@ -538,9 +566,9 @@ function enhancePublicPage(){
  revealIn('#publico section>.eyebrow,#publico section>h2,#publico .lede,.booking-side,#reserve,.ig-title');
 }
 async function change(p){try{await post(p);await refresh();status('Alteração salva.')}catch(e){status(e.message)}}
-async function shrink(file){
+async function shrink(file,size=1000,limit=150000){
  const img=new Image(), url=URL.createObjectURL(file);
- try{img.src=url;await img.decode();const canvas=document.createElement('canvas'),scale=Math.min(1,1000/Math.max(img.width,img.height));canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);for(const quality of [.84,.65,.45,.28]){const data=canvas.toDataURL('image/jpeg',quality);if(data.length<=150000)return data}throw Error('Use uma foto menor.')}finally{URL.revokeObjectURL(url)}
+ try{img.src=url;await img.decode();const canvas=document.createElement('canvas'),scale=Math.min(1,size/Math.max(img.width,img.height));canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);for(const quality of [.84,.65,.45,.28]){const data=canvas.toDataURL('image/jpeg',quality);if(data.length<=limit)return data}throw Error('Use uma foto menor.')}finally{URL.revokeObjectURL(url)}
 }
 const fmt=day=>day.split('-').reverse().join('/');
 function cardForm(card,services,photos){
@@ -609,7 +637,45 @@ function renderCatalogPhotos(s){
   return tile;
  }));
 }
+const CONTENT_FIELDS=[
+ ['Banner (topo da página)',[['heroImage','Foto do banner','image'],['heroTitle','Título',60],['heroAccent','Continuação do título (rosa, em itálico)',60],['heroText','Texto abaixo do título',300,'long']]],
+ ['Seção Cortes',[['cutsLede','Frase de apoio',160]]],
+ ['Tabela de preços',[['priceNote','Observação abaixo da tabela',240,'long']]],
+ ['Seção “Prazer, Rafa”',[['aboutImage','Foto','image'],['aboutEyebrow','Chamada (letras pequenas)',60],['aboutTitle','Título',40],['aboutAccent','Destaque do título (rosa)',40],['aboutText','Texto',700,'long'],['aboutQuote','Frase em letra cursiva',120]]]
+];
+function contentForm(s){
+ const form=id('content'),c=s.content||{};
+ if(form.contains(document.activeElement))return;
+ const groups=CONTENT_FIELDS.map(([title,fields])=>{
+  const set=element('fieldset',null,'card content-group');set.append(element('legend',title));
+  for(const [key,label,max,kind] of fields){
+   if(max==='image'){
+    const box=element('div',null,'content-image'),img=element('img');img.src=c[key]||'';img.alt='';
+    const pick=element('label',label),file=element('input');file.type='file';file.accept='image/*';file.name=key;pick.append(file);
+    file.onchange=()=>{if(file.files[0])img.src=URL.createObjectURL(file.files[0])};
+    const reset=element('label',null,'check'),box2=element('input');box2.type='checkbox';box2.name=key+'Reset';reset.append(box2,' Voltar à foto original');
+    box.append(img,pick,reset);set.append(box);continue;
+   }
+   const field=element('label',label),input=element(kind==='long'?'textarea':'input');
+   input.name=key;input.maxLength=max;input.required=true;input.value=c[key]||'';if(kind==='long')input.rows=3;
+   field.append(input);set.append(field);
+  }
+  return set;
+ });
+ form.replaceChildren(...groups,element('button','Salvar textos e fotos'));
+}
+async function saveContent(p){
+ const body={action:'content'};
+ for(const [,fields] of CONTENT_FIELDS)for(const [key,,max] of fields){
+  if(max!=='image'){body[key]=p[key];continue}
+  if(p[key+'Reset'])body[key]='';
+  else if(p[key]?.size){try{body[key]=await shrink(p[key],1800,690000)}catch{throw Error('Não foi possível usar esta foto. Tente um JPG ou PNG.')}}
+ }
+ status('Salvando…');document.activeElement?.blur();
+ await post(body);await refresh();status('Site atualizado. Abra a página inicial para ver.');
+}
 function adminView(s){
+ contentForm(s);
  renderCatalogPhotos(s);
  drawFinance(s);id('ig-form').elements.urls.value=s.instagramPosts.join('\n');
  id('card-new').replaceChildren(editor('Adicionar corte',cardForm(null,s.services,s.photos)));
@@ -637,7 +703,8 @@ function adminView(s){
  const form=element('form',null,'card');
  for(const [key,label,value] of [['title','Serviço',svc.title],['category','Categoria financeira',svc.category],['minutes','Duração em minutos',svc.minutes]]){const field=element('label',label),input=element('input');input.name=key;input.value=value;input.required=true;if(key==='minutes'){input.type='number';input.min=15;input.max=480}field.append(input);form.append(field)}
  const from=element('label',null,'check'),box=element('input');box.type='checkbox';box.name='fromPrice';box.value='1';box.checked=svc.fromPrice===true;from.append(box,' Mostrar como “a partir de”');
- form.append(priceField(svc.price),from,element('button','Salvar serviço'));bind(form,p=>change({...p,fromPrice:p.fromPrice==='1',price:cents(p.price),minutes:Number(p.minutes),id:svc.id,action:'service'}));return form;
+ const tools=element('div',null,'row');tools.append(button('↑ Subir',()=>change({action:'service-edit',id:svc.id,change:'up'})),button('↓ Descer',()=>change({action:'service-edit',id:svc.id,change:'down'})),button('Remover',()=>{if(confirm('Remover “'+svc.title+'” da tabela de preços?'))change({action:'service-edit',id:svc.id,change:'delete'})}));
+ form.append(priceField(svc.price),from,element('button','Salvar serviço'),tools);bind(form,p=>change({...p,fromPrice:p.fromPrice==='1',price:cents(p.price),minutes:Number(p.minutes),id:svc.id,action:'service'}));return form;
  }));
 }
 function waButton(label,number,text){const wa=element('a',label,'btn alt');wa.href=waLink(number,text);wa.target='_blank';wa.rel='noopener';return wa}
@@ -670,7 +737,10 @@ function appointmentCard(a,blocked){
  c.append(row);return c;
 }
 async function refresh(){const s=await api(admin?'?admin':'');if(admin)adminView(s);else publicView(s)}
-id('dismiss').onclick=()=>id('detail').close();
+id('dismiss').onclick=()=>closePhoto();
+id('detail').addEventListener('cancel',e=>{if(photoSource){e.preventDefault();closePhoto()}});
+id('detail').addEventListener('click',e=>{if(e.target===id('detail'))closePhoto()});
+id('detail').addEventListener('close',()=>id('detail').classList.remove('photo-view'));
 if(admin){
  id('publico').hidden=true;id('admin').hidden=false;id('nav').hidden=true;
  const tabs=[...document.querySelectorAll('[data-tab]')];
@@ -688,6 +758,7 @@ if(admin){
   catch(error){id('import-preview').replaceChildren();id('import-status').textContent=error.message}};
  bind(id('ig-token-form'),async p=>{await change({...p,action:'ig-token'});id('ig-token-form').reset()});
  bind(id('ig-form'),p=>change({...p,action:'ig-posts'}));
+ bind(id('content'),saveContent);
  bind(id('newservice'),p=>change({...p,fromPrice:p.fromPrice==='1',price:cents(p.price),minutes:Number(p.minutes),action:'service'}));
  bind(id('photo'),async p=>{let image;try{image=await shrink(p.file)}catch{throw Error('Não foi possível abrir a foto. Tente um arquivo JPG ou PNG.')}await post({title:p.title,alt:p.alt,service:p.service,image,published:!!p.publish,action:'photo'});id('photo').reset();await refresh();status(p.publish?'Foto publicada.':'Rascunho salvo.')});
 }else{
@@ -733,7 +804,7 @@ function drawInstagram(posts){
    track.append(link);
   }
   id('ig-controls').hidden=track.children.length<2;
-  for(const [key,step] of [['ig-prev',-1],['ig-next',1]])id(key).onclick=()=>track.scrollBy({left:step*(track.firstElementChild.clientWidth+14),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  for(const [key,step] of [['ig-prev',-1],['ig-next',1]])id(key).onclick=()=>glide(track,track.scrollLeft+step*(track.firstElementChild.clientWidth+14));
  }).catch(()=>{});
 }
 addEventListener('message',e=>{

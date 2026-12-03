@@ -126,13 +126,17 @@ export async function createStore(db){
  async function save(conn,seen,state){
   let imagesChanged=false;
   // Uploaded pictures arrive as data URLs; keep the bytes in `images` and reference them by URL.
-  for(const item of [...(state.photos||[]),...(state.cards||[])]){
-   const match=IMAGE.exec(item.image||'');
+  // Site photos (banner, "Sobre") live in the content setting, under keys ending in Image.
+  const content=state.content&&typeof state.content==='object'?state.content:{};
+  const slots=[...[...(state.photos||[]),...(state.cards||[])].map(item=>[item,'image']),...Object.keys(content).filter(k=>k.endsWith('Image')).map(k=>[content,k])];
+  for(const [item,key] of slots){
+   const match=IMAGE.exec(item[key]||'');
    if(!match)continue;
    const id=crypto.randomUUID();
    await conn.run('INSERT INTO images (id,mime,data,created_at) VALUES (?,?,?,?)',[id,match[1].toLowerCase(),Buffer.from(match[2],'base64'),Date.now()]);
-   item.image='/img/'+id;imagesChanged=true;
+   item[key]='/img/'+id;imagesChanged=true;
   }
+  if((seen.settings||new Map()).get('content')!==JSON.stringify(state.content))imagesChanged=true;
   for(const table of Object.keys(tables)){
    const before=seen[table]||new Map(), items=state[table]||[], ids=new Set();
    for(const [i,item] of items.entries()){
@@ -158,7 +162,7 @@ export async function createStore(db){
   }
   for(const k of before.keys())if(!keys.has(k))await conn.run('DELETE FROM settings WHERE k=?',[k]);
   if(imagesChanged){
-   const used=new Set([...(state.photos||[]),...(state.cards||[])].map(x=>x.image?.startsWith('/img/')&&x.image.slice(5)).filter(Boolean));
+   const used=new Set([...[...(state.photos||[]),...(state.cards||[])].map(x=>x.image),...Object.values(content)].map(v=>typeof v==='string'&&v.startsWith('/img/')&&v.slice(5)).filter(Boolean));
    for(const {id} of await conn.query('SELECT id FROM images'))if(!used.has(id))await conn.run('DELETE FROM images WHERE id=?',[id]);
   }
  }
