@@ -115,24 +115,43 @@ function glide(track,left){
   if(t<1)track._glide=requestAnimationFrame(step);else{track.style.scrollSnapType='';track.style.scrollBehavior=''}};
  track._glide=requestAnimationFrame(step);
 }
-// Opens a photo in the viewer; it grows out of the tapped thumbnail and shrinks back into it on close.
-let photoSource=null;
-function morph(update){
- if(!document.startViewTransition||reduced()){update();return}
- document.startViewTransition(update);
+// Opens a photo in the viewer: the full image flies out of the tapped thumbnail (same crop and corners)
+// and flies back into it on close. Plain Web Animations, so it starts at once on every browser.
+let photoSource=null,photoClosing=false;
+const EASE='cubic-bezier(.16,1,.3,1)';
+function photoFit(thumb){
+ const w=thumb.naturalWidth||thumb.clientWidth||4,h=thumb.naturalHeight||thumb.clientHeight||5;
+ const maxW=Math.min(innerWidth*.94,980),maxH=innerHeight*(innerWidth<=700?.72:.8),k=Math.min(maxW/w,maxH/h);
+ return [Math.round(w*k),Math.round(h*k)];
+}
+function photoFrames(thumb,big){
+ const a=thumb.getBoundingClientRect(),b=big.getBoundingClientRect();
+ const s=Math.max(a.width/b.width,a.height/b.height);
+ const dx=(a.left+a.width/2)-(b.left+b.width/2),dy=(a.top+a.height/2)-(b.top+b.height/2);
+ const iy=Math.max(0,(b.height-a.height/s)/2),ix=Math.max(0,(b.width-a.width/s)/2);
+ const radius=parseFloat(getComputedStyle(thumb.closest('.card')||thumb).borderRadius)||18;
+ return [{transform:`translate(${dx}px,${dy}px) scale(${s})`,clipPath:`inset(${iy}px ${ix}px round ${radius/s}px)`},{transform:'none',clipPath:'inset(0px 0px round 22px)'}];
 }
 function openPhoto(thumb,build){
- const dialog=id('detail');photoSource=thumb;
- const content=build();
- thumb.style.viewTransitionName='photo';
- morph(()=>{thumb.style.viewTransitionName='';content[0].style.viewTransitionName='photo';id('detailbody').replaceChildren(...content);dialog.classList.add('photo-view');dialog.showModal()});
+ const dialog=id('detail'),content=build(),big=content[0];
+ const [w,h]=photoFit(thumb);big.style.width=w+'px';big.style.height=h+'px';big.decoding='sync';
+ photoSource=thumb;photoClosing=false;
+ id('detailbody').replaceChildren(...content);dialog.classList.add('photo-view');dialog.showModal();
+ const extras=[id('dismiss'),...content.slice(1)];
+ if(reduced()){dialog.animate({opacity:[0,1]},{duration:220,easing:'ease'});return}
+ big.animate(photoFrames(thumb,big),{duration:560,easing:EASE});
+ dialog.animate({backgroundColor:['rgba(18,10,14,0)','rgba(18,10,14,.9)']},{duration:420,easing:'ease'});
+ for(const el of extras)el.animate({opacity:[0,1],transform:['translateY(8px)','none']},{duration:360,delay:180,easing:EASE,fill:'backwards'});
 }
 function closePhoto(){
- const dialog=id('detail'),big=q('#detailbody img'),thumb=photoSource;photoSource=null;
- if(!thumb||!big||!document.startViewTransition||reduced()){dialog.close();return}
- big.style.viewTransitionName='photo';
- const t=document.startViewTransition(()=>{big.style.viewTransitionName='';dialog.close();thumb.style.viewTransitionName='photo'});
- t.finished.finally(()=>{thumb.style.viewTransitionName=''});
+ const dialog=id('detail'),big=q('#detailbody img'),thumb=photoSource;
+ if(photoClosing||!dialog.open)return;
+ photoClosing=true;photoSource=null;
+ const done=()=>{dialog.close();photoClosing=false};
+ if(!big||!thumb||!thumb.isConnected||reduced()){dialog.animate({opacity:[1,0]},{duration:200,easing:'ease'}).finished.then(done,done);return}
+ for(const el of [id('dismiss'),...id('detailbody').children])if(el!==big)el.animate({opacity:[1,0]},{duration:160,fill:'forwards'});
+ dialog.animate({backgroundColor:['rgba(18,10,14,.9)','rgba(18,10,14,0)']},{duration:420,easing:'ease',fill:'forwards'});
+ big.animate(photoFrames(thumb,big).reverse(),{duration:440,easing:EASE,fill:'forwards'}).finished.then(done,done);
 }
 function photoCard(photo){const c=element('article',null,'card'), image=element('img');image.src=photo.image;image.alt=photo.alt;image.loading='lazy';c.append(image,element('h3',photo.title));return c}
 const money=cents=>(cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
@@ -738,9 +757,9 @@ function appointmentCard(a,blocked){
 }
 async function refresh(){const s=await api(admin?'?admin':'');if(admin)adminView(s);else publicView(s)}
 id('dismiss').onclick=()=>closePhoto();
-id('detail').addEventListener('cancel',e=>{if(photoSource){e.preventDefault();closePhoto()}});
-id('detail').addEventListener('click',e=>{if(e.target===id('detail'))closePhoto()});
-id('detail').addEventListener('close',()=>id('detail').classList.remove('photo-view'));
+id('detail').addEventListener('cancel',e=>{e.preventDefault();closePhoto()});
+id('detail').addEventListener('click',e=>{if(e.target===id('detail')||e.target===id('detailbody'))closePhoto()});
+id('detail').addEventListener('close',()=>{const d=id('detail');for(const an of d.getAnimations({subtree:true}))an.cancel();d.classList.remove('photo-view');photoSource=null;photoClosing=false});
 if(admin){
  id('publico').hidden=true;id('admin').hidden=false;id('nav').hidden=true;
  const tabs=[...document.querySelectorAll('[data-tab]')];
