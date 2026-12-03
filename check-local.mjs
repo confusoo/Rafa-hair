@@ -101,7 +101,7 @@ assert.equal((await request('/api',expense,false)).status,403);
 assert.equal((await request('/api',expense)).status,200);
 assert.equal((await request('/api',{...cut,action:'card',price:9999})).status,200);
 const privateState=await read('/api?admin');
-assert.equal(privateState.appointments.find(a=>a.id===original).price,3500);
+assert.equal(privateState.appointments.find(a=>a.id===original).price,8500);
 assert.equal(privateState.expenses[0].amount,1200);
 const publicState=await read('/api');
 assert(!('expenses' in publicState)&&!('appointments' in publicState));
@@ -109,6 +109,18 @@ assert.equal(publicState.cards.find(c=>c.id===cut.id).price,9999);
 assert.equal((await request('/api',{action:'ig-posts',urls:'https://www.instagram.com/hairrafa/reel/DgdeH86B0SY/?igsh=test'})).status,200);
 assert.deepEqual((await read('/api')).instagramPosts,['https://www.instagram.com/reel/DgdeH86B0SY/']);
 assert.equal((await request('/catalog/pixie.jpg')).status,200);
+// Price table: ten services in the table's order, "a partir de" where the table says so; panel edits persist.
+{
+ const {services,portfolio}=await read('/api');
+ assert.deepEqual(services.map(v=>v.title),['Mechas','Progressiva','Definitiva','Botox','Escova','Coloração','Tratamento','Corte feminino','Corte masculino','Pé e mão']);
+ assert.deepEqual(services.map(v=>v.price),[30000,25000,25000,20000,5000,20000,14999,8500,2500,7000]);
+ assert.deepEqual(services.filter(v=>v.fromPrice).length,7);
+ assert(portfolio.length>=6&&portfolio.every(u=>/^\/catalog\/trabalho-\d+\.jpg$/.test(u)));
+ const png=await request('/catalog/logo.png');assert.equal(png.headers.get('content-type'),'image/png');
+ assert.equal((await request('/api',{action:'service',id:'escova',title:'Escova',minutes:60,price:6000,category:'Escova',fromPrice:false})).status,200);
+ const escova=(await read('/api')).services.find(v=>v.id==='escova');
+ assert.deepEqual([escova.price,escova.fromPrice],[6000,false]);
+}
 console.log('Preços históricos, privacidade financeira, despesas e links do Instagram validados.');
 
 // WhatsApp confirmation: with the salon's WhatsApp set, a new client's booking is held with a code.

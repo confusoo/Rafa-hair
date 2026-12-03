@@ -7,7 +7,7 @@ import {DatabaseSync} from 'node:sqlite';
 
 const TEXT='text', INT='int', BOOL='bool', JSONV='json', DAY='day', CLOCK='clock';
 export const tables={
- services:{title:TEXT,minutes:INT,price:INT,category:TEXT},
+ services:{title:TEXT,minutes:INT,price:INT,category:TEXT,fromPrice:BOOL},
  cards:{title:TEXT,category:TEXT,description:TEXT,service:TEXT,image:TEXT,alt:TEXT,published:BOOL,minutes:INT,price:INT},
  photos:{title:TEXT,alt:TEXT,service:TEXT,image:TEXT,published:BOOL},
  appointments:{day:DAY,time:CLOCK,minutes:INT,zone:TEXT,service:TEXT,title:TEXT,price:INT,category:TEXT,name:TEXT,contact:TEXT,phone:TEXT,whatsappOptIn:BOOL,notifications:JSONV,status:TEXT,code:TEXT,expiresAt:INT,createdAt:INT},

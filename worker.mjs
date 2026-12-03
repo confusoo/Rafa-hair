@@ -10,6 +10,12 @@ const defaults=[
 const suggestedMinutes={'long-bob':55,pixie:45,camadas:65,franja:20,bob:50,cacheado:80};
 const amounts={'long-bob':3500,pixie:3000,camadas:4000,franja:1500,bob:3200,cacheado:4500,avaliacao:1000,corte:3500,cor:6500};
 const validPrice=v=>Number.isSafeInteger(v)&&v>=0&&v<=99999999;
+// The salon's price table (Tabela de preço). `fromPrice` marks prices shown as "a partir de".
+const PRICE_TABLE=[['mechas','Mechas',30000,240,true],['progressiva','Progressiva',25000,180,true],['definitiva','Definitiva',25000,180,true],['botox','Botox',20000,120,true],['escova','Escova',5000,60,true],['cor','Coloração',20000,120,true],['tratamento','Tratamento',14999,60,true],['corte','Corte feminino',8500,60,false],['corte-masculino','Corte masculino',2500,30,false],['pe-mao','Pé e mão',7000,90,false]]
+ .map(([id,title,price,minutes,fromPrice])=>({id,title,price,minutes,category:title,fromPrice}));
+const PRICING_VERSION='2026-12';
+// Photos of the salon's work shipped with the site (catalog/trabalho-N.jpg).
+const portfolio=Object.keys(catalog).filter(k=>/^trabalho-\d+\.jpg$/.test(k)).sort((a,b)=>parseInt(a.slice(9))-parseInt(b.slice(9))).map(k=>'/catalog/'+k);
 // Fills defaults and repairs older data. `raw` comes from the store ({} on a new database).
 function loadState(raw){
  const state={...structuredClone(seed),...structuredClone(raw||{})};
@@ -27,6 +33,12 @@ function loadState(raw){
   for(const field of ['title','category','description','status']){
    if(repairedLabels.has(item[field]))item[field]=repairedLabels.get(item[field]);
   }
+ }
+ // Applies the price table once; later edits in the panel are kept.
+ if(state.pricing!==PRICING_VERSION){
+  state.services=structuredClone(PRICE_TABLE);
+  for(const c of state.cards)if(c.price===undefined||c.price===amounts[c.id])c.price=8500;
+  state.pricing=PRICING_VERSION;
  }
  for(const c of state.cards)c.minutes??=suggestedMinutes[c.id]??state.services.find(v=>v.id===c.service)?.minutes??60;
  for(const item of [...state.services,...state.cards]){
@@ -50,7 +62,7 @@ function offering(s,id){
  }
  return s.services.find(x=>x.id===id);
 }
-const seed={zone:'America/Sao_Paulo',open:'09:00',close:'18:00',days:'1,2,3,4,5,6',services:[{id:'avaliacao',title:'Avaliação capilar',minutes:30},{id:'corte',title:'Corte e finalização',minutes:60},{id:'cor',title:'Coloração',minutes:120}],photos:[],cards:defaults,appointments:[]};
+const seed={zone:'America/Sao_Paulo',open:'09:00',close:'18:00',days:'1,2,3,4,5,6',services:[],photos:[],cards:defaults,appointments:[]};
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const clock=v=>/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 const minute=v=>Number(v.slice(0,2))*60+Number(v.slice(3));
@@ -119,7 +131,7 @@ async function owner(req,env){
  const [payload,mac]=value.split('.');
  return Boolean(env.SESSION_SECRET&&env.ADMIN_PASSWORD&&mac&&/^\d+-[a-f0-9]{48}$/.test(payload)&&Number(payload.split('-')[0])>Date.now()&&same(mac,await signature(env.SESSION_SECRET,payload)));
 }
-const loginPage=`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Painel Hair Rafa</title><style>body{background:#f7f2eb;color:#32242c;font:16px system-ui;display:grid;min-height:90vh;place-items:center}main{width:min(80vw,340px);padding:32px;background:#fffaf5}label,input,button{display:block;width:100%;margin-top:12px;box-sizing:border-box}input,button{padding:10px;font:inherit}button{background:#5e344e;color:white;border:0}main{border-radius:28px;box-shadow:0 12px 48px #68465d18;background:#fffaf6ed}body{background:linear-gradient(130deg,#efdedf,#f8f2ed,#e4ebe1)}input,button{border-radius:16px;min-height:44px}input{border:1px solid #d5c7d0}h1{font-family:'Avenir Next','Segoe UI',sans-serif;font-weight:500;letter-spacing:-.03em}</style><main><h1>Painel Hair Rafa</h1><form action="/login" method="post"><label>Usuário<input name="user" autocomplete="username" required></label><label>Senha<input name="password" type="password" autocomplete="current-password" required></label><button>Entrar</button></form><p><a href="/">Voltar ao site</a></p></main></html>`;
+const loginPage=`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Painel Rafa Hair</title><style>body{background:#f7f2eb;color:#32242c;font:16px system-ui;display:grid;min-height:90vh;place-items:center}main{width:min(80vw,340px);padding:32px;background:#fffaf5}label,input,button{display:block;width:100%;margin-top:12px;box-sizing:border-box}input,button{padding:10px;font:inherit}button{background:#5e344e;color:white;border:0}main{border-radius:28px;box-shadow:0 12px 48px #68465d18;background:#fffaf6ed}body{background:linear-gradient(130deg,#efdedf,#f8f2ed,#e4ebe1)}input,button{border-radius:16px;min-height:44px}input{border:1px solid #d5c7d0}h1{font-family:'Avenir Next','Segoe UI',sans-serif;font-weight:500;letter-spacing:-.03em}</style><main><h1>Painel Rafa Hair</h1><form action="/login" method="post"><label>Usuário<input name="user" autocomplete="username" required></label><label>Senha<input name="password" type="password" autocomplete="current-password" required></label><button>Entrar</button></form><p><a href="/">Voltar ao site</a></p></main></html>`;
 function mutate(s,p,admin){
  if(p.action==='book'||p.action==='move'){
   const current=p.action==='move'?s.appointments.find(a=>a.id===p.id&&a.status==='Confirmado'):null;
@@ -243,8 +255,9 @@ function mutate(s,p,admin){
   const existing=s.services.find(x=>x.id===p.id);
   const price=p.price??existing?.price??0, category=p.category??existing?.category??p.title;
   if(!validPrice(price)||!clean(category,60))fail('Confira o preço e a categoria.');
-  if(existing)Object.assign(existing,{title:p.title,minutes:p.minutes,price,category});
-  else s.services.push({id:crypto.randomUUID(),title:p.title,minutes:p.minutes,price,category});return;
+  const fromPrice=typeof p.fromPrice==='boolean'?p.fromPrice:existing?.fromPrice===true;
+  if(existing)Object.assign(existing,{title:p.title,minutes:p.minutes,price,category,fromPrice});
+  else s.services.push({id:crypto.randomUUID(),title:p.title,minutes:p.minutes,price,category,fromPrice});return;
  }
  if(p.action==='card-delete'){
   s.cards=s.cards.filter(c=>c.id!==p.id);return;
@@ -323,7 +336,7 @@ async function instagramFeed(env){
    if(!/^https:\/\/www\.instagram\.com\//.test(post.permalink||''))continue;
    const image=post.media_type==='CAROUSEL_ALBUM'?cover(post.children?.data?.find(cover))||post.media_url:cover(post);
    if(!image?.startsWith('https://'))continue;
-   photos.push({image,link:post.permalink,kind:post.media_type==='VIDEO'?'video':post.media_type==='CAROUSEL_ALBUM'?'album':'image',date:post.timestamp,alt:(post.caption||'Publicação da Hair Rafa').slice(0,200)});
+   photos.push({image,link:post.permalink,kind:post.media_type==='VIDEO'?'video':post.media_type==='CAROUSEL_ALBUM'?'album':'image',date:post.timestamp,alt:(post.caption||'Publicação da Rafa Hair').slice(0,200)});
    if(photos.length===12)break;
   }
   feedCache={until:Date.now()+600000,photos};
@@ -460,7 +473,7 @@ export default {async fetch(req,env){
  if(req.method==='GET'){
   if(path==='/admin'&&!admin)return new Response(loginPage,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});
   if(path==='/'||path==='/admin')return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8'}});
-  if(path.startsWith('/catalog/')&&Object.hasOwn(catalog,path.slice(9)))return new Response(Uint8Array.from(atob(catalog[path.slice(9)]),c=>c.charCodeAt(0)),{headers:{'Content-Type':'image/jpeg','Cache-Control':'public,max-age=86400'}});
+  if(path.startsWith('/catalog/')&&Object.hasOwn(catalog,path.slice(9)))return new Response(Uint8Array.from(atob(catalog[path.slice(9)]),c=>c.charCodeAt(0)),{headers:{'Content-Type':path.endsWith('.png')?'image/png':'image/jpeg','Cache-Control':'public,max-age=86400'}});
   if(/^\/img\/[a-f0-9-]{36}$/.test(path)){
    const image=await env.store.image(path.slice(5)).catch(()=>null);
    if(!image)return json({error:'Imagem indisponível.'},404);
@@ -480,7 +493,7 @@ export default {async fetch(req,env){
    if(url.searchParams.has('month'))return json(availability(s,url.searchParams.get('month'),url.searchParams.get('service')));
    if(url.searchParams.has('day'))return json(options(s,url.searchParams.get('day'),url.searchParams.get('service')));
    const today=local(s.zone).day;
-   return json({instagramPosts:s.instagramPosts,zone:s.zone,today,lastDay:lastDay(today),whatsapp:s.whatsapp||'',holdMinutes:HOLD_MINUTES,turnstileSiteKey:env.TURNSTILE_SECRET&&env.TURNSTILE_SITE_KEY||'',services:s.services,cards:s.cards.filter(c=>c.published),photos:s.photos.filter(x=>x.published)});
+   return json({instagramPosts:s.instagramPosts,zone:s.zone,today,lastDay:lastDay(today),whatsapp:s.whatsapp||'',holdMinutes:HOLD_MINUTES,turnstileSiteKey:env.TURNSTILE_SECRET&&env.TURNSTILE_SITE_KEY||'',services:s.services,cards:s.cards.filter(c=>c.published),photos:s.photos.filter(x=>x.published),portfolio});
   }
   if(req.method!=='POST')return json({error:'Método inválido.'},405);
   const raw=await req.text();if(raw.length>280000)return json({error:'Arquivo muito grande.'},413);
