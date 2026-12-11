@@ -11,8 +11,10 @@ let cookie='', testIp='10.0.0.1';
 const request=(path,body,session=true)=>worker.fetch(new Request(origin+path,{method:body?'POST':'GET',headers:{origin,'x-forwarded-for':testIp,...(session&&cookie?{cookie}:{}),...(body instanceof URLSearchParams?{}:body?{'Content-Type':'application/json'}:{})},body:body instanceof URLSearchParams?body:body?JSON.stringify(body):undefined}),env);
 assert.match(await(await request('/admin')).text(),/name="password"/);
 assert.equal((await request('/api?admin')).status,403);
-assert.equal((await request('/login',new URLSearchParams({user:'admin',password:'wrong'}))).status,401);
-const login=await request('/login',new URLSearchParams({user:'admin',password:'admin'}));
+assert.equal((await request('/login',new URLSearchParams({user:'Rafahair23',password:'wrong'}))).status,401);
+// The old username no longer opens the panel.
+assert.equal((await request('/login',new URLSearchParams({user:'admin',password:'admin'}))).status,401);
+const login=await request('/login',new URLSearchParams({user:'Rafahair23',password:'admin'}));
 assert.equal(login.status,303);cookie=login.headers.get('set-cookie').split(';')[0];
 const read=async path=>(await request(path)).json();
 assert.equal((await read('/api')).cards.length,6);

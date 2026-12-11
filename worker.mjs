@@ -503,7 +503,7 @@ export default {async fetch(req,env){
  if(path==='/login'&&req.method==='POST'){
   if(req.headers.get('origin')!==url.origin)return json({error:'Origem inválida.'},403);
   const fields=await req.formData();
-  if(!env.ADMIN_PASSWORD||!env.SESSION_SECRET||fields.get('user')!==(env.ADMIN_USER||'admin')||!same(String(fields.get('password')||''),env.ADMIN_PASSWORD)){
+  if(!env.ADMIN_PASSWORD||!env.SESSION_SECRET||fields.get('user')!==(env.ADMIN_USER||'Rafahair23')||!same(String(fields.get('password')||''),env.ADMIN_PASSWORD)){
    return new Response(loginPage.replace('<form','<p role="alert">Usuário ou senha incorretos.</p><form'),{status:401,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});
   }
   const payload=(Date.now()+28800000)+'-'+token();
